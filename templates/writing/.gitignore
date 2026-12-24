@@ -1,0 +1,18 @@
+# secrets
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+
+# made by tools
+node_modules/
+.wrangler/
+.claude/
+dist/
+target/
+*.log
+.DS_Store
+
+# made from the .tex files
+pdf/
+build/

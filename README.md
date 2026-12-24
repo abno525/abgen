@@ -1,0 +1,119 @@
+# abgen
+
+One place to start, build and see your projects: a panel at
+<http://abgen.localhost:7490/>, only on this PC. Each open project has a
+container of its own, with Claude Code, omp (DeepSeek), a shell and a preview.
+For papers and notes, the preview is the PDF, typeset again while you write.
+
+The containers protect your other files from an agent's mistakes, not from hostile
+code: they reach the internet and your home network.
+
+## Start it
+
+abgen is one file, for Linux on a PC with an Intel or AMD processor:
+
+```
+chmod +x abgen-linux-x86_64
+./abgen-linux-x86_64
+```
+
+It opens the panel in your browser. The first page shows what is missing on this
+PC, and gets it for you. abgen ends with Ctrl+C. To have it always there, tick
+"Start abgen when I log in" in "Settings": that puts a copy into `~/.local/bin`.
+
+From this folder, `go run ./cmd/abgen install` does the same and starts it at
+once. Run it again after a change to abgen. Open projects go on.
+
+| | |
+|---|---|
+| See what it says | `journalctl --user -u abgen` |
+| Stop or start it | `systemctl --user stop abgen`, `systemctl --user start abgen` |
+| Start it at login, or not | "Settings", at the bottom |
+| Remove it from this PC's services | `~/.local/bin/abgen uninstall` |
+| Open the panel | `~/.local/bin/abgen` |
+| Print the list of projects | `~/.local/bin/abgen list` |
+
+## Settings
+
+"Settings" at the top right shows what abgen needs on this PC, and gets it for
+you: it installs programs, and connects GitHub, Cloudflare and DeepSeek. It opens
+by itself the first time, and while something is missing that no project can do
+without.
+
+| | | |
+|---|---|---|
+| Needed | Git, Podman, Claude Code | Claude Code works on your Claude subscription. It asks you to log in once in each project |
+| When you want them | GitHub | backs up projects in private repos |
+| | Cloudflare | puts projects online |
+| | DeepSeek | for omp, the second agent |
+
+You can change or remove a key there. Removing only deletes it from this PC: the
+same question has a link to where you can end the key itself.
+
+The rest is in `~/.config/abgen/settings.toml`. "Settings" writes the first two,
+and abgen reads the others when it starts:
+
+| | |
+|---|---|
+| `projects` | The folder with your projects. Without it: `~/Projects` |
+| `domain` | New sites get an address below it, such as `name.example.org`. Without it, they get a free one at `workers.dev` |
+| `catalog` | The folder with the list. Without it: `~/.local/share/abgen/catalog` |
+| `links` | Only if the page at your domain shows links from a KV namespace at Cloudflare: its ID. The key `links` in it has a list like `[{"title": "…", "url": "…"}]`, and abgen can add projects to it |
+
+## What the dots mean
+
+| | |
+|---|---|
+| **?** in a full dot | An agent has a question, or needs a permission |
+| Full dot | An agent is done: it's your turn |
+| Turning ring | An agent is working |
+| Grey ring | The project is open |
+
+With several agents in a project, the list shows the topmost of these. You also
+get a notification on the desktop for the first two. "Notifications" at the
+bottom of the list switches that off.
+
+## Delete a project
+
+"Delete" is beside "Edit". It asks first, and then moves the project's folder,
+its conversations and its entry in the list to your desktop's trash. To undo it,
+restore all three from there. What is on GitHub or online stays.
+
+## Where things are
+
+| | |
+|---|---|
+| `~/.config/abgen/` | `settings.toml`, and your keys: `deepseek-key`, `cloudflare-token` |
+| `~/.config/abgen/claude-token` | Only if you put it there: a token that you made with `claude setup-token`. Then no project asks for Claude's login |
+| `~/.local/share/abgen/` | What the containers use and keep, such as conversations and Claude's logins |
+| `~/.local/share/abgen/catalog/` | One small file for each project: what it's for, state, address, port |
+
+## Work on it
+
+[docs/design.md](docs/design.md) says how it works, and why. You need Go 1.27, and
+node for one of the tests.
+
+```
+go test ./...                                        # a minute at most
+ABGEN_PODMAN=1 go test -run TestPodman ./internal/box  # with real containers
+python3 internal/web/blocks.py                       # makes the terminal's font for lines
+```
+
+This makes the file to give to others, `bin/abgen-linux-x86_64`:
+
+```
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o bin/abgen-linux-x86_64 ./cmd/abgen
+```
+
+It needs Linux with systemd. "Settings" can install the rest on openSUSE, Fedora,
+Debian 13, Ubuntu 26.04, Arch, and their relatives. Ubuntu 24.04 is too old.
+
+## License
+
+abgen is free software under the [GNU General Public License](LICENSE), version 3
+or any later version. What it copies into a new project, from `templates/`, is
+yours without any condition. The works of others in it have their own licenses:
+see "What abgen is made of" in "Settings".
+
+abgen isn't made or approved by Anthropic, Cloudflare, DeepSeek or GitHub. It
+runs their unmodified programs, with your own accounts.

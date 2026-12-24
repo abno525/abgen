@@ -1,0 +1,120 @@
+#!/bin/bash
+# session TAB: runs a tab's program in tmux, so that it goes on when the browser
+# is closed. "claude" is a project's first Claude, "claude-2" the next one. The
+# agent's key, if there is one, comes in on standard input: it's in no list of
+# arguments, and only this tab's program gets it.
+tab=$1 kind=${1%%-*} self=$0
+export HOME PATH="$HOME/.local/bin:/opt/abgen:$PATH" NPM_CONFIG_PREFIX="$HOME/.local" CARGO_INSTALL_ROOT="$HOME/.local"
+export ABGEN_TAB="$HOME/.abgen/tabs/$tab" # the tab's folder
+
+if [ "$2" != run ]; then
+  tmux -L "$tab" has-session -t =x 2>/dev/null && exit 0
+  IFS= read -r key
+  case $kind in
+    claude) export DISABLE_AUTOUPDATER=1; [ -z "$key" ] || export CLAUDE_CODE_OAUTH_TOKEN="$key" ;;
+    omp) export DEEPSEEK_API_KEY="$key" ;;
+  esac
+  unset key
+  tmux -L "$tab" new-session -d -s x "$self" "$tab" run 2>/dev/null
+  exec tmux -L "$tab" has-session -t =x # another window may have been faster
+fi
+
+some() { compgen -G "$1" >/dev/null; }
+again() { printf '\n\e[2m%s Press Enter to start %s.\e[0m ' "$1" "${2:-it again}"; read -r _ || exit; clear; }
+
+# tests checks a Go program once more if a file has changed since the last time.
+tests() {
+  local now
+  now=$(find . \( -name '.?*' -o -name node_modules \) -prune -o -type f \( -name '*.go' -o -name go.mod -o -name go.sum -o -path '*/testdata/*' \) -printf '%p %T@\n' | sort | cksum)
+  [ "$now" = "$tested" ] && return
+  tested=$now
+  clear
+  printf '\e[2mgo vet and go test, again whenever a file changes.\nTry the program in the Shell tab.\e[0m\n\n'
+  if go vet ./... && go test -timeout 2m ./...; then printf '\n\e[32mAll fine\e[0m'; else printf '\n\e[31mSomething is wrong\e[0m'; fi
+  date +' at %H:%M:%S'
+}
+
+about="You work in a container that holds only this project; nothing else of the PC is here, and there are no logins, so pushing and deploying happen outside. The person sees a preview of http://localhost:$PORT beside this conversation. It is started for them (the project's dev script, wrangler dev, a file server, a viewer that shows PDFs and Markdown notes and typesets LaTeX whenever a file changes, or, for a Go program without a page, the output of go vet and go test, run again whenever a file changes). If you start a server yourself, use port $PORT; the viewer gives it up with: pkill -x documents. latexmk, pandoc and pdftotext are here for documents."
+[ -e ~/.abgen/install ] && about+=" Right now the preview installs the project's packages. If you need them, wait until node_modules/.package-lock.json is there instead of running npm install too."
+first=$about
+
+# with adds the machines that the person lets this project use. It is asked again
+# whenever an agent starts.
+with() {
+  local names
+  names=$(sed -n 's/^Host //p' ~/.ssh/abgen/*.conf 2>/dev/null | paste -sd ' ')
+  [ -n "$names" ] && about+=" The person lets you log in to other machines with ssh, by these names: ${names// /, }. For example: ssh ${names%% *} uptime. They are real and outside the container, so what you change there stays changed."
+}
+
+# login lets Claude Code ask for its login, unless it has one. It keeps that in
+# this project's home folder, where no other project sees it.
+login() {
+  [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || /opt/abgen/claude auth status >/dev/null 2>&1 && return
+  printf '\e[1mClaude Code needs your login once in this project.\e[0m\n\nClick the address below and log in there. The page then shows a code.\nCopy it, and paste it here.\n\n'
+  /opt/abgen/claude auth login && clear
+}
+
+case $kind in
+  shell)
+    bash
+    [ "$tab" = shell ] || rm -rf "$ABGEN_TAB" ;; # an added tab closes with its shell
+  claude)
+    plugins=()
+    for p in /opt/abgen/plugins/*/; do [ -d "$p" ] && plugins+=(--plugin-dir "$p"); done
+    start() { /opt/abgen/claude --settings /opt/abgen/claude.json "${plugins[@]}" --append-system-prompt "$about" "$@"; }
+    all="$HOME/.claude/projects/*"
+    while :; do
+      login || { again "You aren't logged in." "the login again"; continue; }
+      talk=$(cat "$ABGEN_TAB/talk" 2>/dev/null) t=$SECONDS # a hook keeps it
+      about=$first; with
+      if [ -n "$talk" ] && some "$all/$talk.jsonl"; then
+        start --resume "$talk" || { [ $((SECONDS - t)) -lt 5 ] && start; }
+      elif [ "$tab" = claude ] && [ -s ~/.abgen/first ] && ! some "$all/*.jsonl"; then
+        start "$(<~/.abgen/first)" # what the owner wrote when making the project
+      elif [ "$tab" = claude ] && [ -z "$talk" ] && some "$all/*.jsonl"; then
+        start --continue || { [ $((SECONDS - t)) -lt 5 ] && start; } # from before there were more tabs
+      else
+        start
+      fi
+      rm -f "$ABGEN_TAB/state"
+      again "Claude has ended."
+    done ;;
+  omp)
+    talks=~/.omp/agent/sessions go=()
+    if [ "$tab" != omp ]; then # its own folder of conversations, so that --continue finds the right one
+      [ -s "$ABGEN_TAB/talk" ] || cat /proc/sys/kernel/random/uuid >"$ABGEN_TAB/talk"
+      talks=~/.omp/agent/tabs/$(<"$ABGEN_TAB/talk") go=(--session-dir "$talks")
+    fi
+    while :; do
+      about=$first; with
+      { some "$talks/*.jsonl" || some "$talks/*/*.jsonl"; } && last=(--continue) || last=()
+      tell=(--extension /opt/abgen/omp.ts); [ -e "${tell[1]}" ] || tell=()
+      /opt/abgen/omp "${tell[@]}" --model deepseek/deepseek-flash:high --append-system-prompt "$about" "${go[@]}" "${last[@]}"
+      rm -f "$ABGEN_TAB/state"
+      again "omp has ended."
+    done ;;
+  preview)
+    while :; do
+      script=$(jq -r '.scripts // {} | if .dev then "dev" elif .start then "start" elif .serve then "serve" else empty end' package.json 2>/dev/null)
+      worker=$(ls wrangler.jsonc wrangler.json wrangler.toml 2>/dev/null | head -1)
+      page=$(ls public/index.html site/index.html dist/index.html index.html 2>/dev/null | head -1)
+      packages=$(jq '[.dependencies, .devDependencies | objects | length] | add // 0' package.json 2>/dev/null)
+      if [ "${packages:-0}" != 0 ] && [ ! -d node_modules ] && [ -n "$script$worker" ]; then
+        [ -e ~/.abgen/install ] || again "The project's packages aren't installed yet." "npm install"
+        npm install --no-fund --no-audit || { again "That didn't work."; continue; }
+        rm -f ~/.abgen/install
+      fi
+      if [ -n "$script" ]; then npm run "$script" -- --port "$PORT"
+      elif [ -n "$worker" ] && { [ -z "$page" ] || grep -qE '^\s*"?main"?\s*[:=]' "$worker"; }; then npx --yes wrangler dev --port "$PORT"
+      elif [ -n "$page" ]; then python3 -m http.server --bind 127.0.0.1 --directory "$(dirname "$page")" "$PORT"
+      elif [ -e go.mod ]; then
+        [ -e ~/.abgen/watch ] || { again "This Go program has no page to show." "testing it whenever a file changes"; touch ~/.abgen/watch; }
+        tests
+        sleep 2
+        continue
+      elif documents --any; then documents "$PORT"
+      else printf 'Nothing here starts by itself. A server that listens on port %s shows up in the preview:\nask Claude to start one.\n' "$PORT"
+      fi
+      again "The preview isn't running."
+    done ;;
+esac

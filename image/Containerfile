@@ -1,0 +1,37 @@
+# The one image every project's container uses. Node has the same major version
+# as the PC, so that installed packages work in both places.
+FROM docker.io/library/node:24-trixie-slim AS node
+FROM docker.io/library/golang:1.27-trixie AS go
+FROM docker.io/library/rust:1-slim-trixie AS rust
+
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bash-completion build-essential ca-certificates curl fd-find file git jq less \
+      libssl-dev openssh-client pkg-config procps python3 python3-pip python3-venv \
+      ripgrep sqlite3 tmux unzip xz-utils \
+ && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+ && rm -rf /var/lib/apt/lists/*
+# For papers and notes. The fonts that come with LaTeX can be used by their names.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      biber latexmk lmodern pandoc poppler-utils tex-gyre texlive-bibtex-extra texlive-fonts-extra \
+      texlive-fonts-recommended texlive-lang-polish texlive-latex-extra texlive-latex-recommended \
+      texlive-luatex texlive-science texlive-xetex \
+ && rm -rf /var/lib/apt/lists/*
+COPY fonts.conf /etc/fonts/conf.d/09-texlive.conf
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      fontconfig fonts-adobe-sourcesans3 fonts-dejavu-core fonts-open-sans \
+ && fc-cache -s && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/ /usr/local/
+COPY --from=go /usr/local/go /usr/local/go
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+# Downloads are shared by all projects, in /cache.
+ENV LANG=C.UTF-8 RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/cache/cargo \
+    GOMODCACHE=/cache/go-mod GOCACHE=/cache/go-build TEXMFVAR=/cache/texmf-var \
+    NPM_CONFIG_CACHE=/cache/npm PIP_CACHE_DIR=/cache/pip \
+    PATH=/usr/local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/usr/bin:/bin
+COPY tmux.conf /etc/tmux.conf
+COPY hosts /etc/hosts
+COPY --chmod=755 documents /usr/local/lib/documents
+RUN ln -s ../lib/documents/documents.py /usr/local/bin/documents
+COPY --chmod=755 session /usr/local/bin/session

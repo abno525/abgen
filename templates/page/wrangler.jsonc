@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "__LABEL__",
+  "compatibility_date": "__DATE__",
+
+  // The whole site is static files. No Worker code runs.
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page"
+  },
+
+__ADDRESS__
+  "preview_urls": false
+}

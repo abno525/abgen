@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Papers and notes</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f3f0ec, #141414); --back: light-dark(#d8d3cd, #262422); --paper: light-dark(#fff, #0b0b0b); --line: light-dark(#d6d0c9, #2c2c2c); --txt: light-dark(#1e1a17, #ece7e2); --dim: light-dark(#6c645d, #9a9189); --accent: light-dark(#b84300, #ff5f00); --bad: light-dark(#b3261e, #ff8a80); }
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { min-height: 100vh; background: var(--back); color: var(--txt); font: 13px/1.45 "Segoe UI", "Noto Sans", Ubuntu, Arial, sans-serif; }
+header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); }
+#bar { display: flex; align-items: center; gap: 12px; height: 32px; padding: 0 12px; }
+#name, select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+select { flex: 0 1 auto; min-width: 0; height: 24px; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; }
+#say { flex: 1; color: var(--dim); white-space: nowrap; }
+a { color: var(--accent); }
+#name:empty { display: none; }
+#pdf { flex: none; margin-left: auto; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#error { max-height: 30vh; overflow: auto; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--bad); font: 12px/1.5 "DejaVu Sans Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+#none { padding: 24px; max-width: 60ch; }
+#pages { display: grid; gap: 12px; justify-items: center; padding: 12px; }
+#pages img { display: block; width: 100%; max-width: 900px; background: #fff; box-shadow: 0 1px 6px #0005; }
+article { max-width: 780px; min-height: calc(100vh - 57px); margin: 12px auto; padding: 32px clamp(16px, 6vw, 56px); background: var(--paper); font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+article > * + * { margin-top: .8em; }
+article :is(h1, h2, h3, h4) { line-height: 1.25; margin-top: 1.4em; } article > :first-child { margin-top: 0; }
+article :is(ul, ol) { padding-left: 1.6em; } article .task-list { padding-left: .2em; list-style: none; }
+article img { max-width: 100%; }
+article :is(pre, code) { font: 13px/1.5 "DejaVu Sans Mono", Consolas, monospace; } article pre { overflow: auto; padding: 10px 12px; background: var(--bg); border-radius: 4px; }
+article table { display: block; overflow: auto; border-collapse: collapse; } article :is(th, td) { padding: 4px 10px; border: 1px solid var(--line); text-align: left; }
+article blockquote { padding-left: 14px; border-left: 3px solid var(--line); color: var(--dim); } article hr { border: 0; border-top: 1px solid var(--line); }
+</style>
+<script src="/.documents/page.js" defer></script>
+</head>
+<body>
+<header>
+  <div id="bar"><span id="name"></span><select id="docs" aria-label="Document" hidden></select><span id="say" role="status"></span><a id="pdf" target="_blank" hidden>Open the PDF</a></div>
+  <pre id="error" role="alert" tabindex="0" hidden></pre>
+</header>
+<p id="none" hidden>Nothing to show yet. A LaTeX file with a \documentclass, a PDF or a note in Markdown shows up here by itself.</p>
+<main id="pages" hidden></main>
+<article hidden></article>
+</body>
+</html>

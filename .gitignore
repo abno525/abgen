@@ -1,0 +1,16 @@
+/abgen
+.superpowers/
+.claude/
+# Placeholders the Claude sandbox leaves in this folder
+/.bash_profile
+/.bashrc
+/.gitconfig
+/.gitmodules
+/.idea
+/.mcp.json
+/.profile
+/.ripgreprc
+/.vscode
+/.zprofile
+/.zshrc
+/bin/

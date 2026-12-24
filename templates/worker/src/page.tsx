@@ -1,0 +1,22 @@
+import { raw } from "hono/html";
+import type { Child } from "hono/jsx";
+
+export function Page({ title, children }: { title: string; children?: Child }) {
+  return (
+    <>
+      {raw("<!doctype html>")}
+      <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>{title}</title>
+          <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+          <link rel="stylesheet" href="/style.css" />
+        </head>
+        <body>
+          <main>{children}</main>
+        </body>
+      </html>
+    </>
+  );
+}

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>abgen</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+<script src="work.js" defer></script>
+<script src="online.js" defer></script>
+<script src="new.js" defer></script>
+<script src="settings.js" defer></script>
+</head>
+<body>
+<header id="title"><h1>abgen</h1><span id="count"></span><button id="settings-open" type="button">Settings</button></header>
+<div id="bar">
+  <form id="new" autocomplete="off">
+    <textarea id="idea" rows="1" maxlength="8000" placeholder="What are you making next?" aria-label="Your idea for a new project"></textarea>
+    <div id="how" hidden>
+      <label>Name <input id="new-name" maxlength="40" spellcheck="false" autocapitalize="off"></label>
+      <div id="templates" role="radiogroup" aria-label="Template">
+        <label title="HTML, CSS and JavaScript, without a build step."><input type="radio" name="template" value="page" checked>Page</label>
+        <label title="A site with a server at Cloudflare: TypeScript, Hono and tests."><input type="radio" name="template" value="worker">Worker</label>
+        <label title="A program in Go without a page: a command, a tool or a service."><input type="radio" name="template" value="go">Go</label>
+        <label title="LaTeX papers and Markdown notes. The PDF is in the preview, and new while you write."><input type="radio" name="template" value="writing">Writing</label>
+        <label title="An empty folder, for Rust, Python or anything else."><input type="radio" name="template" value="blank">Blank</label>
+      </div>
+      <label><input id="github" type="checkbox" checked>Private GitHub repo</label>
+      <div class="actions">
+        <button id="clear" type="button">Clear</button>
+        <button id="keep" type="button">Keep as idea</button>
+        <button id="create" type="submit" class="go">Create</button>
+      </div>
+      <p id="verdict"><span id="about"></span> <span id="free" role="status"></span></p>
+    </div>
+  </form>
+  <input id="search" type="search" placeholder="Search" aria-label="Search all projects">
+</div>
+<div id="workbar" hidden>
+  <button id="back" type="button">‹ All projects</button>
+  <p id="where"></p>
+  <button id="push" type="button"></button>
+  <button id="deploy" type="button" class="go"></button>
+  <button id="stop" type="button">Stop</button>
+</div>
+<p id="problem" class="message" role="alert" hidden></p>
+<p id="note" class="message" role="status" hidden></p>
+<main>
+  <nav id="filters" aria-label="Show"></nav>
+  <div id="list">
+    <table role="grid" aria-label="Projects">
+      <thead><tr></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="none" hidden>Nothing matches.</p>
+  </div>
+  <aside id="info" aria-label="Details"></aside>
+  <nav id="rail" aria-label="Current projects" hidden></nav>
+  <section id="work" aria-label="Workspace" hidden>
+    <div id="busy"><p id="say" role="status"></p><button id="open" type="button" class="go">Open</button></div>
+    <div id="split" hidden>
+      <div class="pane">
+        <div class="tabs">
+          <div id="tabs" role="tablist" aria-label="Programs"></div>
+          <button id="more" type="button" popovertarget="kinds" aria-haspopup="menu" aria-label="New tab" title="New tab">+</button>
+        </div>
+        <div id="term" class="fill"></div>
+      </div>
+      <div class="pane">
+        <div class="tabs">
+          <span id="url"></span>
+          <button id="output" type="button" title="What the preview's server says">Output</button>
+          <button id="reload" type="button">Reload</button>
+          <a id="tab" target="_blank" rel="noreferrer">Open in a tab</a>
+        </div>
+        <div id="page" class="fill"></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer id="hints"><span id="shown"></span><span>↑↓ choose</span><span>Enter open</span><span>/ search</span><span>N new</span><p id="scanned" role="status">Looking at your projects…</p><button id="notes" type="button" hidden></button><button id="again" type="button">Check again</button></footer>
+<footer id="workhints" hidden><span>Shift+Enter new line</span><span>Ctrl+C copies what is selected, Ctrl+V pastes text and pictures</span><span>Closing the browser leaves everything running</span></footer>
+<div id="kinds" popover role="menu" aria-label="New tab"></div>
+<dialog id="machine" aria-labelledby="machine-title">
+  <form method="dialog">
+    <h2 id="machine-title">Another machine</h2>
+    <label>Name or address<input name="machine" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ann@192.168.1.20"></label>
+    <p class="dim">As you'd write it after ssh, with a port as in ann@example.org:2222. A shell opens there, and it's in the menu from then on.</p>
+    <p id="machine-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="go">Connect</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="access" aria-labelledby="access-title">
+  <form method="dialog">
+    <h2 id="access-title"></h2>
+    <p id="access-what"></p>
+    <p class="dim">abgen makes a key for this project alone and adds it to ~/.ssh/authorized_keys there. You can take it back at any time, here or in the project's details.</p>
+    <p id="access-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="go">Allow</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="edit" aria-labelledby="edit-name">
+  <form method="dialog">
+    <h2 id="edit-name"></h2>
+    <label>What is it for?<input name="purpose" maxlength="300" autocomplete="off"></label>
+    <div class="pair">
+      <label>State<select name="status"></select></label>
+      <label>Section<select name="kind"></select></label>
+    </div>
+    <label>Address<input name="domain" placeholder="name.example.org" autocomplete="off" spellcheck="false"></label>
+    <p id="edit-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="go">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="deleting" aria-labelledby="deleting-title">
+  <form method="dialog">
+    <h2 id="deleting-title"></h2>
+    <div id="deleting-what" class="what"></div>
+    <p id="deleting-error" role="alert" hidden></p>
+    <div class="actions"></div>
+  </form>
+</dialog>
+<dialog id="deploying" class="wide" aria-labelledby="deploying-title">
+  <form method="dialog">
+    <h2 id="deploying-title"></h2>
+    <div id="deploying-what" class="what"></div>
+    <p id="deploying-error" role="alert" hidden></p>
+    <div class="actions"></div>
+  </form>
+</dialog>
+<dialog id="pushing" class="wide" aria-labelledby="pushing-title">
+  <form method="dialog">
+    <h2 id="pushing-title"></h2>
+    <div id="pushing-what" class="what"></div>
+    <p id="pushing-error" role="alert" hidden></p>
+    <div class="actions"></div>
+  </form>
+</dialog>
+<dialog id="token" aria-labelledby="token-title">
+  <form method="dialog">
+    <h2 id="token-title">Connect Cloudflare</h2>
+    <p>To put projects online, abgen needs a token of its own. You make one once:</p>
+    <ol>
+      <li><a id="token-link" target="_blank" rel="noreferrer">Open this page at Cloudflare</a>. What the token may do is filled in already.</li>
+      <li>Press “Continue to summary”, then “Create Token”.</li>
+      <li>Copy it, and paste it here.</li>
+    </ol>
+    <label>Token<input name="token" type="password" maxlength="300" autocomplete="off" spellcheck="false"></label>
+    <p class="dim">It stays on this PC, in ~/.config/abgen. Projects and their agents never see it.</p>
+    <p id="token-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="go">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="settings" class="wide" aria-labelledby="settings-title">
+  <form method="dialog">
+    <h2 id="settings-title"></h2>
+    <div id="settings-what" class="what"></div>
+    <p id="settings-error" role="alert" hidden></p>
+    <div class="actions"></div>
+  </form>
+</dialog>
+<dialog id="setting" class="wide" aria-labelledby="setting-title">
+  <form method="dialog">
+    <h2 id="setting-title"></h2>
+    <div id="setting-what" class="what"></div>
+    <p id="setting-error" role="alert" hidden></p>
+    <div class="actions"></div>
+  </form>
+</dialog>
+<dialog id="linking" aria-labelledby="linking-title">
+  <form method="dialog">
+    <h2 id="linking-title"></h2>
+    <label>Title<input name="title" maxlength="80" autocomplete="off"></label>
+    <p id="linking-what" class="dim"></p>
+    <p id="linking-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="go">Add</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="section" aria-labelledby="section-title">
+  <form method="dialog">
+    <h2 id="section-title">New section</h2>
+    <label>Name<input name="title" maxlength="30" autocomplete="off" placeholder="Games"></label>
+    <div class="field">Projects in it<div id="pick" role="group" aria-label="Projects in it"></div></div>
+    <p id="section-error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button type="submit" class="go">Create</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

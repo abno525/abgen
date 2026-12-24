@@ -1,0 +1,11 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "__LABEL__",
+  "main": "src/index.tsx",
+  "compatibility_date": "__DATE__",
+  "assets": { "directory": "./public" },
+  "observability": { "enabled": true },
+
+__ADDRESS__
+  "preview_urls": false
+}

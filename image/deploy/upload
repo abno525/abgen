@@ -1,0 +1,20 @@
+# Runs as "sh upload EXPECTED ENVIRONMENT MESSAGE [wrangler's options]" in a
+# throw-away copy of the project. The token comes on stdin, and is only read if
+# the settings are still the expected ones. What wrangler says goes to stderr, and
+# its report in one line to stdout.
+expected=$1 environment=$2 message=$3
+shift 3
+rm -f .env .env.* # wrangler would take the API's address from them
+if [ "$(node /opt/deploy/settings.mjs "$environment" keep | grep '^abgen-report ')" != "$expected" ]; then
+  echo "abgen: the settings changed" >&2
+  exit 1
+fi
+IFS= read -r CLOUDFLARE_API_TOKEN
+export CLOUDFLARE_API_TOKEN WRANGLER_OUTPUT_FILE_PATH=/tmp/report
+# Without these two, wrangler gives the token to programs of the project: it hands
+# over to the tools of the framework that it finds there.
+export OPEN_NEXT_DEPLOY=true
+/opt/deploy/node_modules/.bin/wrangler deploy --autoconfig=false --message "$message" "$@" </dev/null >&2
+code=$?
+tail -n 1 /tmp/report
+exit $code

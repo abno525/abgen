@@ -1,0 +1,8 @@
+{
+  "name": "abgen-deploy",
+  "private": true,
+  "dependencies": {
+    "ignore": "7.0.18",
+    "wrangler": "4.177.0"
+  }
+}

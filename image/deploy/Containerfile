@@ -1,0 +1,8 @@
+# What puts a project online. Only this container gets the token for Cloudflare,
+# so nothing that a project brings along may run in it: not even its own wrangler.
+FROM docker.io/library/node:24-trixie-slim
+WORKDIR /opt/deploy
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY hosts /etc/hosts
+COPY settings.mjs upload ./
