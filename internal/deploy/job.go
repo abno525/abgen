@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/abno525/abgen/internal/box"
 	"github.com/abno525/abgen/internal/catalog"
+	"github.com/abno525/abgen/internal/scan"
 )
 
 const (
@@ -258,17 +260,23 @@ func (d *Deployer) run(ctx context.Context, name string, o Order, j *job) error 
 	if was := p.settings; s.Name != was.Name || s.Dev != was.Dev || !slices.Equal(s.Hosts, was.Hosts) || !slices.Equal(s.Routes, was.Routes) {
 		return offer{OfferLook, fmt.Sprintf("The build changed where it goes: to the Worker %s at %s. Nothing went online.", s.Name, strings.Join(append(s.Hosts, s.Routes...), ", "))}
 	}
+	// An agent may have worked on during the tests.
+	dir := filepath.Join(d.Root, name)
+	git, commit := scan.ReadGit(ctx, dir), scan.Head(ctx, dir)
+	if commit != p.Commit {
+		return offer{OfferLook, fmt.Sprintf("Something new was committed meanwhile: %s. Look again before it goes online.", cmp.Or(commit, "the commit you saw is gone"))}
+	}
 	if err := j.fix(ctx); err != nil {
 		return err
 	}
-	message := []rune(p.Commit)
-	if len(message) == 0 {
-		message = []rune("From abgen, without a commit")
+	message, more := []rune(cmp.Or(commit, "From abgen, without a commit")), ""
+	if commit != "" && git.Dirty > 0 {
+		more = " + changes"
 	}
 	up, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), sending, errors.New("there was no end to it"))
 	defer cancel()
 	fmt.Fprintln(j, "$ wrangler deploy")
-	_, err = d.Boxes.Upload(up, name, box.Upload{Settings: s, Token: token, Account: account, Message: string(message[:min(90, len(message))]),
+	_, err = d.Boxes.Upload(up, name, box.Upload{Settings: s, Token: token, Account: account, Message: string(message[:min(80, len(message))]) + more,
 		Options: p.recipe.Options, API: d.Cloud.API(), Strict: !o.Overwrite}, j)
 	switch {
 	case errors.Is(err, box.ErrDiffers):
@@ -292,8 +300,11 @@ func (d *Deployer) run(ctx context.Context, name string, o Order, j *job) error 
 		}
 	})
 	note := ""
+	if scan.Head(ctx, dir) != commit {
+		note = "Something new was committed during the upload. A part of that may be online, too."
+	}
 	if _, err := d.Store.Edit(name, func(c *catalog.Project) error { live(c, s, j.seen().Host); return nil }); err != nil {
-		note = "The list doesn't know it yet: " + err.Error()
+		note = strings.TrimSpace(note + " The list doesn't know it yet: " + err.Error())
 	}
 	if j.seen().Host != "" {
 		j.step(answer)

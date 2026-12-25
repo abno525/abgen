@@ -55,12 +55,8 @@ func Install(home string) error {
 
 // enable makes the panel start at the next login. One that runs now goes on.
 func enable(home string) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
 	program, service := files(home)
-	b, err := os.ReadFile(self)
+	b, err := os.ReadFile("/proc/self/exe") // this one, even if there is another file in its place now
 	if err != nil {
 		return err
 	}

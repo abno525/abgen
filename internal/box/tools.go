@@ -234,7 +234,7 @@ func (b *Boxes) Begin(name, first string) error {
 		if err := logout(filepath.Join(homes, name)); err != nil {
 			return err
 		}
-		if err := os.Rename(filepath.Join(homes, name), filepath.Join(homes, "."+name+time.Now().Format("-20060102-150405"))); err != nil {
+		if err := errors.Join(os.Rename(filepath.Join(homes, name), filepath.Join(homes, "."+name+time.Now().Format("-20060102-150405"))), b.dropCache(name)); err != nil {
 			return err
 		}
 	}

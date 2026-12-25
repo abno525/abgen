@@ -55,6 +55,7 @@ type Look struct {
 	Count    int      `json:"count,omitempty"`    // of all of them
 	Ignore   []string `json:"ignore,omitempty"`   // lines that .gitignore gets
 	Dirty    int      `json:"dirty,omitempty"`    // files with changes that aren't committed
+	Loose    int      `json:"loose,omitempty"`    // commits that are on no branch
 	Secrets  []string `json:"secrets,omitempty"`  // what looks like one
 
 	remote string
@@ -87,26 +88,32 @@ var (
 // ignored is what no repo should have.
 var ignored = []string{".dev.vars", ".dev.vars.*", ".env", ".env.*", "node_modules/", ".wrangler/", ".claude/", ".venv/", "__pycache__/", ".DS_Store"}
 
-func (p *Pusher) dir(name string) (string, error) {
+func (p *Pusher) open(name string) (*gitsafe.Repo, error) {
 	dir := filepath.Join(p.Root, name)
 	if fi, err := os.Lstat(dir); !catalog.ValidName(name) || err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("there is no folder %s", name)
+		return nil, fmt.Errorf("there is no folder %s", name)
 	}
-	if why := gitsafe.Check(dir); len(why) > 0 {
-		return "", fmt.Errorf("git isn't run in %s: %s", name, why[0])
+	r, why, err := gitsafe.Open(dir)
+	if len(why) > 0 {
+		return nil, fmt.Errorf("git isn't run in %s: %s", name, why[0])
 	}
-	return dir, nil
+	return r, err
 }
 
 // Look says what a push would do. It changes nothing.
 func (p *Pusher) Look(ctx context.Context, name string) (Look, error) {
-	ctx, cancel := context.WithTimeout(ctx, looking)
-	defer cancel()
-	dir, err := p.dir(name)
+	r, err := p.open(name)
 	if err != nil {
 		return Look{}, err
 	}
-	l, err := p.look(ctx, dir, name)
+	defer r.Close()
+	return p.lookAt(ctx, r, name)
+}
+
+func (p *Pusher) lookAt(ctx context.Context, r *gitsafe.Repo, name string) (Look, error) {
+	ctx, cancel := context.WithTimeout(ctx, looking)
+	defer cancel()
+	l, err := p.look(ctx, r, name)
 	if err != nil {
 		return l, err
 	}
@@ -117,17 +124,13 @@ func (p *Pusher) Look(ctx context.Context, name string) (Look, error) {
 	return l, nil
 }
 
-func (p *Pusher) look(ctx context.Context, dir, name string) (l Look, err error) {
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-		l.Start = true
-	} else if _, err := p.git(ctx, dir, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); err != nil {
+func (p *Pusher) look(ctx context.Context, r *gitsafe.Repo, name string) (l Look, err error) {
+	if _, err := p.git(ctx, r, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); err != nil {
 		l.Start = true
 	}
-	var remotes []string
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-		if remotes, err = p.lines(ctx, dir, "remote"); err != nil {
-			return l, err
-		}
+	remotes, err := p.lines(ctx, r, "remote")
+	if err != nil {
+		return l, err
 	}
 	switch {
 	case len(remotes) == 0:
@@ -140,7 +143,7 @@ func (p *Pusher) look(ctx context.Context, dir, name string) (l Look, err error)
 		if len(remotes) == 1 {
 			l.remote = remotes[0]
 		}
-		if l.Repo, err = p.repo(ctx, dir, l.remote); err != nil {
+		if l.Repo, err = p.repo(ctx, r, l.remote); err != nil {
 			return l, err
 		}
 		l.Public, l.Unknown, err = p.visible(ctx, l.Repo)
@@ -150,11 +153,11 @@ func (p *Pusher) look(ctx context.Context, dir, name string) (l Look, err error)
 	default:
 		return l, fmt.Errorf("it has the remotes %s, and none is called origin. Push it in a terminal", strings.Join(remotes, ", "))
 	}
-	c := &checker{values: values(p.Keys, dir)}
+	c := &checker{values: values(p.Keys, r.Dir)}
 	if l.Start {
-		err = p.first(ctx, dir, &l, c)
+		err = p.first(ctx, r, &l, c)
 	} else {
-		err = p.outgoing(ctx, dir, &l, c)
+		err = p.outgoing(ctx, r, &l, c)
 	}
 	l.Secrets = c.list()
 	return l, err
@@ -162,13 +165,13 @@ func (p *Pusher) look(ctx context.Context, dir, name string) (l Look, err error)
 
 // repo finds which one at GitHub a remote is. Settings that would send the
 // commits elsewhere too are refused.
-func (p *Pusher) repo(ctx context.Context, dir, remote string) (string, error) {
-	urls, err := p.lines(ctx, dir, "config", "--get-all", "remote."+remote+".url")
+func (p *Pusher) repo(ctx context.Context, r *gitsafe.Repo, remote string) (string, error) {
+	urls, err := p.lines(ctx, r, "config", "--get-all", "remote."+remote+".url")
 	if err != nil || len(urls) != 1 {
 		return "", fmt.Errorf("its remote %s has %d addresses. Push it in a terminal", remote, len(urls))
 	}
 	for _, s := range []string{"pushurl", "mirror"} {
-		if v, _ := p.lines(ctx, dir, "config", "--get-all", "remote."+remote+"."+s); len(v) > 0 {
+		if v, _ := p.lines(ctx, r, "config", "--get-all", "remote."+remote+"."+s); len(v) > 0 {
 			return "", fmt.Errorf("its remote %s has the setting %s. Push it in a terminal", remote, s)
 		}
 	}
@@ -180,7 +183,7 @@ func (p *Pusher) repo(ctx context.Context, dir, remote string) (string, error) {
 }
 
 func (p *Pusher) visible(ctx context.Context, repo string) (public, unknown bool, err error) {
-	out, err := run(ctx, "", nil, "gh", "api", "repos/"+repo, "--jq", ".visibility")
+	out, err := run(ctx, "gh", "api", "repos/"+repo, "--jq", ".visibility")
 	if err != nil && strings.Contains(err.Error(), "HTTP 404") {
 		return false, false, fmt.Errorf("GitHub has no repo %s, or doesn't show it to you", repo)
 	}
@@ -194,7 +197,7 @@ func (p *Pusher) free(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	repo := who + "/" + strings.Trim(unfit.ReplaceAllString(name, "-"), "-.")
-	_, err = run(ctx, "", nil, "gh", "api", "repos/"+repo, "--jq", ".name")
+	_, err = run(ctx, "gh", "api", "repos/"+repo, "--jq", ".name")
 	switch {
 	case err == nil:
 		return "", fmt.Errorf("GitHub already has a repo %s. If it belongs to this project, connect them in a terminal: git remote add origin https://github.com/%s.git", repo, repo)
@@ -208,7 +211,7 @@ func (p *Pusher) user(ctx context.Context) (string, error) {
 	p.ask.Lock()
 	defer p.ask.Unlock()
 	if p.login == "" {
-		who, err := run(ctx, "", nil, "gh", "api", "user", "--jq", ".login")
+		who, err := run(ctx, "gh", "api", "user", "--jq", ".login")
 		if err != nil {
 			return "", fmt.Errorf("GitHub can't be asked: %w", err)
 		}
@@ -219,15 +222,15 @@ func (p *Pusher) user(ctx context.Context) (string, error) {
 
 // outgoing finds the commits that aren't on the remote. The remote itself is
 // asked: what git remembers here may be about another repo or a time before.
-func (p *Pusher) outgoing(ctx context.Context, dir string, l *Look, c *checker) error {
-	current, _ := p.lines(ctx, dir, "symbolic-ref", "--quiet", "HEAD") // none if a commit is checked out
-	refs, err := p.lines(ctx, dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
+func (p *Pusher) outgoing(ctx context.Context, r *gitsafe.Repo, l *Look, c *checker) error {
+	current, _ := p.lines(ctx, r, "symbolic-ref", "--quiet", "HEAD") // none if a commit is checked out
+	refs, err := p.lines(ctx, r, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads")
 	if err != nil {
 		return err
 	}
 	there, known := map[string]string{}, []string{"--not"}
 	if !l.New {
-		heads, err := p.lines(ctx, dir, "ls-remote", "--heads", l.remote)
+		heads, err := p.lines(ctx, r, "ls-remote", "--heads", l.remote)
 		if err != nil {
 			return fmt.Errorf("GitHub can't be asked what is there already: %w", err)
 		}
@@ -239,22 +242,22 @@ func (p *Pusher) outgoing(ctx context.Context, dir string, l *Look, c *checker) 
 		for _, h := range heads {
 			tip, ref, _ := strings.Cut(h, "\t")
 			there[ref], here = tip, append(here, tip)
-			if _, err := p.git(ctx, dir, "cat-file", "-e", tip+"^{commit}"); err != nil {
+			if _, err := p.git(ctx, r, "cat-file", "-e", tip+"^{commit}"); err != nil {
 				get = append(get, ref)
 			}
 		}
 		if len(get) > least {
-			p.git(ctx, dir, get...)
+			p.git(ctx, r, get...)
 		}
-		if all, err := p.lines(ctx, dir, here...); err == nil { // it fails if there is none
+		if all, err := p.lines(ctx, r, here...); err == nil { // it fails if there is none
 			known = append(known, all...)
 		}
 	}
 	log := []string{"log", "--no-show-signature", "--no-color"}
 	var tips []string
-	for _, r := range refs {
-		tip, ref, _ := strings.Cut(r, " ")
-		n, err := p.lines(ctx, dir, append([]string{"rev-list", "--count", tip}, known...)...)
+	for _, at := range refs {
+		tip, ref, _ := strings.Cut(at, " ")
+		n, err := p.lines(ctx, r, append([]string{"rev-list", "--count", tip}, known...)...)
 		if err != nil {
 			return err
 		}
@@ -263,10 +266,10 @@ func (p *Pusher) outgoing(ctx context.Context, dir string, l *Look, c *checker) 
 			continue
 		}
 		if at := there[ref]; at != "" {
-			_, err := p.git(ctx, dir, "merge-base", "--is-ancestor", at, tip)
+			_, err := p.git(ctx, r, "merge-base", "--is-ancestor", at, tip)
 			b.Behind = err != nil
 		}
-		if b.Commits, err = p.lines(ctx, dir, append(append(log, "--format=%h %s", "-"+strconv.Itoa(shown), tip), known...)...); err != nil {
+		if b.Commits, err = p.lines(ctx, r, append(append(log, "--format=%h %s", "-"+strconv.Itoa(shown), tip), known...)...); err != nil {
 			return err
 		}
 		if l.Branches = append(l.Branches, b); !b.Behind { // that one can't be pushed
@@ -274,25 +277,32 @@ func (p *Pusher) outgoing(ctx context.Context, dir string, l *Look, c *checker) 
 		}
 	}
 	slices.SortStableFunc(l.Branches, func(a, b Branch) int { return cmp.Compare(order(b), order(a)) })
-	changed, err := p.lines(ctx, dir, "status", "--porcelain", "--ignore-submodules=all")
+	changed, err := p.lines(ctx, r, "status", "--porcelain", "--ignore-submodules=all")
 	if err != nil {
 		return err
 	}
 	l.Dirty = len(changed)
+	if len(current) == 0 {
+		n, err := p.git(ctx, r, append([]string{"rev-list", "--count", "HEAD", "--not", "--branches"}, known[1:]...)...)
+		if err != nil {
+			return err
+		}
+		l.Loose, _ = strconv.Atoi(n)
+	}
 	if len(tips) == 0 {
 		return nil
 	}
 	// The messages are indented, so that no line of theirs looks like a part of a diff.
 	patch := append(append(log, "--format=commit %h%n%w(0,1,1)%B", "--diff-merges=first-parent"), diffs...)
-	return p.check(ctx, dir, c, append(append(patch, tips...), known...)...)
+	return p.check(ctx, r, c, append(append(patch, tips...), known...)...)
 }
 
 // diffs has every added line in it, whatever the project's settings say.
 var diffs = []string{"--patch", "--text", "--unified=0", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"}
 
 // check reads what git says with these arguments, and looks for secrets.
-func (p *Pusher) check(ctx context.Context, dir string, c *checker, args ...string) error {
-	cmd := p.command(ctx, dir, args...)
+func (p *Pusher) check(ctx context.Context, r *gitsafe.Repo, c *checker, args ...string) error {
+	cmd := p.command(ctx, r, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -319,8 +329,8 @@ func order(b Branch) int {
 }
 
 // first finds the files for the first commit.
-func (p *Pusher) first(ctx context.Context, dir string, l *Look, c *checker) error {
-	root, err := os.OpenRoot(dir)
+func (p *Pusher) first(ctx context.Context, r *gitsafe.Repo, l *Look, c *checker) error {
+	root, err := os.OpenRoot(r.Dir)
 	if err != nil {
 		return err
 	}
@@ -335,23 +345,26 @@ func (p *Pusher) first(ctx context.Context, dir string, l *Look, c *checker) err
 			l.Ignore = append(l.Ignore, i)
 		}
 	}
-	// Git looks at the folder with a repository from elsewhere, where the new lines
-	// count as they will at the top of .gitignore: anything else there comes first.
-	at, err := os.MkdirTemp("", "abgen-git-")
+	// The new lines count here as they will at the top of .gitignore: anything else
+	// there comes first.
+	more, err := os.CreateTemp("", "abgen-ignore-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(at)
-	if _, err := run(ctx, at, nil, "git", "init", "--quiet", "--bare", "."); err != nil {
+	defer os.Remove(more.Name())
+	_, err = more.WriteString(strings.Join(l.Ignore, "\n") + "\n")
+	if err := errors.Join(err, more.Close()); err != nil {
 		return err
 	}
-	exclude, _ := root.ReadFile(".git/info/exclude")
-	if err := os.WriteFile(filepath.Join(at, "info", "exclude"), []byte(string(exclude)+"\n"+strings.Join(l.Ignore, "\n")+"\n"), 0o600); err != nil {
+	// Git would look into a repository that is a part of this one, with its settings.
+	staged, err := p.git(ctx, r, "ls-files", "-z", "--stage")
+	if err != nil {
 		return err
 	}
-	cmd := p.command(ctx, dir, "ls-files", "-z", "--others", "--cached", "--exclude-standard")
-	cmd.Env = append(cmd.Env, "GIT_DIR="+at, "GIT_INDEX_FILE="+filepath.Join(dir, ".git", "index"))
-	out, err := output(ctx, cmd)
+	if f := inner(staged); f != "" {
+		return fmt.Errorf("%s is a repository of its own, and git has it as a part of this one. Take it out in a terminal: git rm --cached %s", f, f)
+	}
+	out, err := output(ctx, p.command(ctx, r, "ls-files", "-z", "--others", "--cached", "--exclude-standard", "--exclude-from="+more.Name()))
 	if err != nil {
 		return err
 	}
@@ -389,11 +402,26 @@ func (p *Pusher) first(ctx context.Context, dir string, l *Look, c *checker) err
 	return nil
 }
 
+// inner names a repository in the output of "ls-files --stage" or "ls-tree".
+func inner(files string) string {
+	for f := range strings.SplitSeq(files, "\x00") {
+		if what, name, _ := strings.Cut(f, "\t"); strings.HasPrefix(what, "160000 ") {
+			return name
+		}
+	}
+	return ""
+}
+
 // Push does what the owner saw and said yes to. It returns the repo's address.
 func (p *Pusher) Push(ctx context.Context, name string, o Order) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	l, err := p.Look(ctx, name)
+	r, err := p.open(name) // from here on, it stays as it is now
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	l, err := p.lookAt(ctx, r, name)
 	if err != nil {
 		return "", err
 	}
@@ -402,10 +430,9 @@ func (p *Pusher) Push(ctx context.Context, name string, o Order) (string, error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, sending)
 	defer cancel()
-	dir := filepath.Join(p.Root, name)
 	branches := slices.DeleteFunc(slices.Clone(l.Branches), func(b Branch) bool { return b.Behind || !slices.Contains(o.Branches, b.Name) })
 	if l.Start {
-		b, err := p.start(ctx, dir, l)
+		b, err := p.start(ctx, r, l)
 		if err != nil {
 			return "", err
 		}
@@ -416,11 +443,14 @@ func (p *Pusher) Push(ctx context.Context, name string, o Order) (string, error)
 	}
 	address := "https://github.com/" + l.Repo
 	if l.New {
-		if _, err := run(ctx, "", nil, "gh", "repo", "create", l.Repo, "--private"); err != nil {
+		if _, err := run(ctx, "gh", "repo", "create", l.Repo, "--private"); err != nil {
 			return "", fmt.Errorf("GitHub made no repo: %w", err)
 		}
-		if _, err := p.git(ctx, dir, "remote", "add", l.remote, address+".git"); err != nil {
+		if _, err := p.git(ctx, r, "remote", "add", l.remote, address+".git"); err != nil {
 			return "", err
+		}
+		if err := r.SaveRemote(l.remote, address+".git"); err != nil {
+			return "", fmt.Errorf("GitHub has the repo %s now, but the project can't note that: %w", l.Repo, err)
 		}
 	}
 	// By number: what an agent commits from now on hasn't been checked.
@@ -428,30 +458,26 @@ func (p *Pusher) Push(ctx context.Context, name string, o Order) (string, error)
 	for _, b := range branches {
 		args = append(args, b.Tip+":refs/heads/"+b.Name)
 	}
-	if _, err := p.git(ctx, dir, args...); err != nil {
+	if _, err := p.git(ctx, r, args...); err != nil {
 		if s := err.Error(); strings.Contains(s, "fetch first") || strings.Contains(s, "non-fast-forward") {
 			return "", errors.New("GitHub has commits that aren't here. Get them first: run \"git pull\" for the project in a terminal on this PC")
 		}
 		return "", fmt.Errorf("the push failed: %w", err)
 	}
-	for _, b := range branches { // so that git knows where they belong
-		if up, _ := p.lines(ctx, dir, "config", "--get", "branch."+b.Name+".merge"); len(up) == 0 {
-			p.git(ctx, dir, "branch", "--quiet", "--set-upstream-to="+l.remote+"/"+b.Name, b.Name)
+	for _, b := range branches { // so that the project knows, too
+		if at, _ := p.git(ctx, r, "rev-parse", "--quiet", "--verify", "refs/remotes/"+l.remote+"/"+b.Name); at == b.Tip {
+			up, _ := p.git(ctx, r, "config", "--get", "branch."+b.Name+".merge")
+			r.SaveBranch(l.remote, b.Name, b.Tip, up == "")
 		}
 	}
 	return address, nil
 }
 
 // start makes the first commit.
-func (p *Pusher) start(ctx context.Context, dir string, l Look) (Branch, error) {
+func (p *Pusher) start(ctx context.Context, r *gitsafe.Repo, l Look) (Branch, error) {
 	var b Branch
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-		if _, err := p.git(ctx, dir, "init", "--quiet", "--initial-branch=main"); err != nil {
-			return b, err
-		}
-	}
 	if len(l.Ignore) > 0 {
-		root, err := os.OpenRoot(dir)
+		root, err := os.OpenRoot(r.Dir)
 		if err != nil {
 			return b, err
 		}
@@ -468,49 +494,60 @@ func (p *Pusher) start(ctx context.Context, dir string, l Look) (Branch, error) 
 			return b, err
 		}
 	}
-	if _, err := p.git(ctx, dir, "add", "--all"); err != nil {
+	if _, err := p.git(ctx, r, "add", "--all"); err != nil {
 		return b, fmt.Errorf("the first commit failed: %w", err)
 	}
-	tree, err := p.git(ctx, dir, "write-tree")
+	tree, err := p.git(ctx, r, "write-tree")
 	if err != nil {
 		return b, err
 	}
-	if err := p.asSeen(ctx, dir, tree, l); err != nil {
+	if err := p.asSeen(ctx, r, tree, l); err != nil {
 		return b, err
 	}
-	if _, err := p.git(ctx, dir, "commit", "--quiet", "--no-verify", "--message=First commit"); err != nil {
+	if _, err := p.git(ctx, r, "commit", "--quiet", "--no-verify", "--message=First commit"); err != nil {
 		return b, fmt.Errorf("the first commit failed: %w", err)
 	}
-	if now, err := p.git(ctx, dir, "rev-parse", "HEAD^{tree}"); err != nil || now != tree {
+	if now, err := p.git(ctx, r, "rev-parse", "HEAD^{tree}"); err != nil || now != tree {
 		return b, cmp.Or(err, Changed)
 	}
-	ref, err := p.git(ctx, dir, "symbolic-ref", "HEAD")
+	ref, err := p.git(ctx, r, "symbolic-ref", "HEAD")
 	if err != nil {
 		return b, err
 	}
 	b.Name = strings.TrimPrefix(ref, "refs/heads/")
-	b.Tip, err = p.git(ctx, dir, "rev-parse", "HEAD")
-	return b, err
+	if b.Tip, err = p.git(ctx, r, "rev-parse", "HEAD"); err != nil {
+		return b, err
+	}
+	if err := r.SaveCommit(); errors.Is(err, gitsafe.Busy) {
+		return b, Changed
+	} else if err != nil {
+		return b, fmt.Errorf("the first commit failed: %w", err)
+	}
+	return b, nil
 }
 
 // asSeen checks that a commit would hold the files that the owner saw, and no
 // secret that they didn't. An agent may have worked on since then.
-func (p *Pusher) asSeen(ctx context.Context, dir, tree string, l Look) error {
-	out, err := p.git(ctx, dir, "ls-tree", "-r", "-z", "--name-only", tree)
+func (p *Pusher) asSeen(ctx context.Context, r *gitsafe.Repo, tree string, l Look) error {
+	out, err := p.git(ctx, r, "ls-tree", "-r", "-z", tree)
 	if err != nil {
 		return err
 	}
+	if inner(out) != "" {
+		return Changed
+	}
 	for f := range strings.SplitSeq(strings.TrimRight(out, "\x00"), "\x00") {
+		_, f, _ := strings.Cut(f, "\t")
 		if _, seen := slices.BinarySearch(l.all, f); !seen && (f != ".gitignore" || len(l.Ignore) == 0) {
 			return Changed
 		}
 	}
-	empty, err := p.git(ctx, dir, "hash-object", "-t", "tree", "/dev/null")
+	empty, err := p.git(ctx, r, "hash-object", "-t", "tree", "/dev/null")
 	if err != nil {
 		return err
 	}
-	c := &checker{values: values(p.Keys, dir)}
-	if err := p.check(ctx, dir, c, append(append([]string{"diff-tree", "-r"}, diffs...), empty, tree)...); err != nil {
+	c := &checker{values: values(p.Keys, r.Dir)}
+	if err := p.check(ctx, r, c, append(append([]string{"diff-tree", "-r"}, diffs...), empty, tree)...); err != nil {
 		return err
 	}
 	for _, s := range c.list() {
@@ -521,13 +558,13 @@ func (p *Pusher) asSeen(ctx context.Context, dir, tree string, l Look) error {
 	return nil
 }
 
-// command is git in dir, with nothing from there that starts a program. It logs
+// command is git for a project, with nothing from there that starts a program. It logs
 // in at GitHub as gh does.
-func (p *Pusher) command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+func (p *Pusher) command(ctx context.Context, r *gitsafe.Repo, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false",
-		"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential"}, args...)...)
-	cmd.Dir, cmd.WaitDelay = dir, time.Second
-	cmd.Env = append(environ(), "GIT_DIR=.git", "GIT_WORK_TREE=.", "GIT_ALLOW_PROTOCOL="+cmp.Or(p.allow, "https:ssh"), "GIT_SSH_COMMAND=ssh -o BatchMode=yes", "GIT_NO_LAZY_FETCH=1")
+		"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential"}, args...)...)
+	cmd.Dir, cmd.WaitDelay = r.Dir, time.Second
+	cmd.Env = append(append(environ(), r.Env()...), "GIT_ALLOW_PROTOCOL="+cmp.Or(p.allow, "https:ssh"), "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	return cmd
 }
 
@@ -535,22 +572,22 @@ func environ() []string {
 	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "NO_COLOR=1", "LC_ALL=C.UTF-8", "GIT_CONFIG_NOSYSTEM=1")
 }
 
-func (p *Pusher) git(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := output(ctx, p.command(ctx, dir, args...))
+func (p *Pusher) git(ctx context.Context, r *gitsafe.Repo, args ...string) (string, error) {
+	out, err := output(ctx, p.command(ctx, r, args...))
 	return strings.TrimSpace(out), err
 }
 
-func (p *Pusher) lines(ctx context.Context, dir string, args ...string) ([]string, error) {
-	out, err := p.git(ctx, dir, args...)
+func (p *Pusher) lines(ctx context.Context, r *gitsafe.Repo, args ...string) ([]string, error) {
+	out, err := p.git(ctx, r, args...)
 	if out == "" {
 		return nil, err
 	}
 	return strings.Split(out, "\n"), err
 }
 
-func run(ctx context.Context, dir string, env []string, name string, args ...string) (string, error) {
+func run(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir, cmd.WaitDelay, cmd.Env = dir, time.Second, append(environ(), env...)
+	cmd.WaitDelay, cmd.Env = time.Second, environ()
 	out, err := output(ctx, cmd)
 	return strings.TrimSpace(out), err
 }

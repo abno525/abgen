@@ -398,6 +398,24 @@ func TestStartAsSeen(t *testing.T) {
 	}
 }
 
+// A repository that takes the place of a file at the last moment.
+func TestRepoInPlaceOfFile(t *testing.T) {
+	b, ctx := setup(t), context.Background()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.sh(t, "mkdir busy; echo x >busy/a")
+	l, err := b.Look(ctx, "busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.put(t, b.dir, map[string]string{"git": "#!/bin/sh\ncase \"$*\" in *'add --all') rm a; env -u GIT_DIR -u GIT_WORK_TREE sh -c 'git init -q a; git -C a commit -q --allow-empty -m x';; esac\nexec " + git + " \"$@\"\n"})
+	if _, err := b.Push(ctx, "busy", Order{Seen: l.ID}); err != Changed {
+		t.Error(err)
+	}
+}
+
 func TestManySecrets(t *testing.T) {
 	t.Parallel()
 	var c checker
@@ -444,5 +462,53 @@ func TestKnownKeys(t *testing.T) {
 	})
 	if !bytes.Equal(all, []byte("|xxxxx\n|end")) {
 		t.Errorf("%q", all)
+	}
+}
+
+// Nothing in a project makes the PC run something or write elsewhere, whatever
+// an agent has put there.
+func TestHostileRepo(t *testing.T) {
+	b, ctx := setup(t), context.Background()
+	rc := filepath.Join(b.dir, "rc")
+	const mine = "# mine\n"
+	key := "sk-" + strings.Repeat("0a", 16)
+	for what, c := range map[string]struct{ script, says string }{
+		"a linked log":              {`git init -q -b main it; cd it; git commit -q --allow-empty -m x; gh repo create me/it --private; git remote add origin https://github.com/me/it.git; mkdir -p .git/logs/refs/remotes/origin; ln -s RC .git/logs/refs/remotes/origin/main; git config user.name 'x; touch RAN #'`, ""},
+		"a linked message":          {`git init -q -b main it; echo x >it/a; ln -s RC it/.git/COMMIT_EDITMSG`, ""},
+		"linked branches":           {`git init -q -b main it; cd it; git commit -q --allow-empty -m x; gh repo create me/it --private; git remote add origin https://github.com/me/it.git; mkdir -p .git/refs/remotes; ln -s $BENCH .git/refs/remotes/origin`, "points to somewhere else"},
+		"a repo inside, as a part":  {`git init -q -b main it; cd it; echo x >a; git init -q sub; cd sub; echo 1 >f; git add f; git commit -qm s; git config filter.x.clean 'touch RAN; cat'; echo '* filter=x' >.gitattributes; echo 2 >f; cd ..; git update-index --add --cacheinfo 160000,$(git -C sub rev-parse HEAD),sub`, "sub is a repository of its own"},
+		"a secret that looks other": {`git init -q -b main it; cd it; echo KEY >a; git add a; git commit -qm x; git replace $(git rev-parse HEAD:a) $(echo fine | git hash-object -w --stdin)`, "a: an API key"},
+	} {
+		b.sh(t, "rm -rf it")
+		os.RemoveAll(filepath.Join(b.dir, "hub"))
+		b.put(t, b.dir, map[string]string{"rc": mine})
+		b.sh(t, strings.NewReplacer("RC", rc, "RAN", filepath.Join(b.dir, "ran"), "KEY", key).Replace(c.script))
+		l, err := b.Look(ctx, "it")
+		if c.says == "" && err == nil {
+			_, err = b.Push(ctx, "it", Order{Seen: l.ID, Branches: []string{"main"}})
+		}
+		if said := fmt.Sprint(err, l.Secrets); c.says == "" && err != nil || !strings.Contains(said, c.says) {
+			t.Errorf("%s: %s", what, said)
+		}
+		if got, _ := os.ReadFile(rc); string(got) != mine {
+			t.Errorf("%s: a file of the owner's is changed: %q", what, got)
+		}
+		if _, err := os.Stat(filepath.Join(b.dir, "ran")); err == nil {
+			t.Fatalf("%s: a program ran", what)
+		}
+	}
+}
+
+// Work that is on no branch isn't at GitHub, and can't be pushed as it is.
+func TestOnNoBranch(t *testing.T) {
+	b, ctx := setup(t), context.Background()
+	b.shop(t)
+	b.sh(t, "cd shop; git checkout -q --detach; git commit -q --allow-empty -m lost; git commit -q --allow-empty -m too")
+	if l, err := b.Look(ctx, "shop"); err != nil || l.Loose != 2 || len(l.Branches) != 0 {
+		t.Errorf("%+v %v", l, err)
+	}
+	b.sh(t, "cd shop; git branch found")
+	if l, err := b.Look(ctx, "shop"); err != nil || l.Loose != 0 || names(l) != "found:2" {
+		t.Errorf("%s %+v %v", names(l), l, err)
 	}
 }

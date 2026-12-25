@@ -21,7 +21,7 @@ func TestArgs(t *testing.T) {
 	for _, want := range []string{
 		"--rm", "--init", "--userns=keep-id", "--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=2048", "--oom-score-adj=600",
 		"--no-hosts", "--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,--ipv4-only,--host-lo-to-ns-lo", "--publish=127.0.0.1:7501:7501",
-		"--name=abgen-sums.2b", "--label=abgen=sums+", "--label=abgen.port=7501", "--env=PORT=7501", "--workdir=/home/ann/p/sums+",
+		"--name=abgen-sums.2b", "--security-opt=label=disable", "--label=abgen=sums+", "--label=abgen.port=7501", "--env=PORT=7501", "--workdir=/home/ann/p/sums+",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s is missing in %q", want, got)
@@ -38,7 +38,7 @@ func TestArgs(t *testing.T) {
 	if want := []string{
 		"/home/ann/.local/share/abgen/homes/sums+:/home/ann",
 		"/home/ann/.local/share/abgen/tools:/opt/abgen:ro",
-		"/home/ann/.local/share/abgen/cache:/cache",
+		"/home/ann/.local/share/abgen/caches/sums+:/cache",
 		"/home/ann/p/sums+:/home/ann/p/sums+",
 	}; !slices.Equal(mounts, want) {
 		t.Errorf("got  %q\nwant %q", mounts, want)

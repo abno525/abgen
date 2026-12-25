@@ -78,18 +78,20 @@ func (b *Boxes) Upload(ctx context.Context, name string, u Upload, out io.Writer
 	if err != nil {
 		return "", err
 	}
-	network := "--network=pasta:--map-guest-addr,none,--outbound-if4," + netif + ",--ipv4-only"
-	if at, ok := strings.CutPrefix(u.API, "http://127.0.0.1:"); ok { // a stand-in on this PC
-		port, _, _ := strings.Cut(at, "/")
-		network += ",-T," + port
+	at, pass, end, err := wicket(u.API, u.Token)
+	if err != nil {
+		return "", err
 	}
+	defer end()
+	port, _, _ := strings.Cut(strings.TrimPrefix(at, "http://127.0.0.1:"), "/")
+	network := "--network=pasta:--map-guest-addr,none,--outbound-if4," + netif + ",--ipv4-only,-T," + port // the only one of the PC's
 	cmd := []string{"sh", "/opt/deploy/upload", u.Settings.line, u.Settings.env, u.Message}
 	if u.Strict {
 		cmd = append(cmd, "--strict")
 	}
 	var said tail
-	got, err := b.apart(ctx, name, "upload", []byte(u.Token+"\n"), io.MultiWriter(out, &said), []string{
-		network, "--env=CLOUDFLARE_API_BASE_URL=" + u.API, "--env=CLOUDFLARE_ACCOUNT_ID=" + u.Account,
+	got, err := b.apart(ctx, name, "upload", []byte(pass+"\n"), io.MultiWriter(out, &said), []string{
+		network, "--env=CLOUDFLARE_API_BASE_URL=" + at, "--env=CLOUDFLARE_ACCOUNT_ID=" + u.Account,
 	}, append(cmd, u.Options...)...)
 	switch {
 	case err == nil:
@@ -138,7 +140,7 @@ func (b *Boxes) apart(ctx context.Context, name, what string, stdin []byte, errs
 		return "", err
 	}
 	project := filepath.Join(b.Root, name)
-	args := append([]string{"run", "--rm", "--replace", "--init", "--interactive", "--name=abgen." + what + strings.TrimPrefix(container(name), "abgen"), "--hostname=abgen",
+	args := append([]string{"run", "--rm", "--replace", "--init", "--interactive", "--security-opt=label=disable", "--name=abgen." + what + strings.TrimPrefix(container(name), "abgen"), "--hostname=abgen",
 		"--userns=keep-id", "--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=512", "--no-hosts",
 		"--tmpfs=/tmp:rw,mode=1777", "--env=HOME=/tmp", "--env=NO_COLOR=1", "--env=FORCE_COLOR=0",
 		"--env=WRANGLER_SEND_METRICS=false", "--env=WRANGLER_SEND_ERROR_REPORTS=false", "--env=WRANGLER_HIDE_BANNER=true",

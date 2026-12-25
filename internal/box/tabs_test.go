@@ -294,6 +294,16 @@ func TestHooks(t *testing.T) {
 	})
 }
 
+// Ideas can be written down before Podman is there, and deleted again.
+func TestRemoveWithoutPodman(t *testing.T) {
+	b := pc(t)
+	t.Setenv("PATH", t.TempDir())
+	var went []string
+	if err := b.Remove(t.Context(), "zeta", func(p string) error { went = append(went, p); return nil }); err != nil || len(went) != 2 {
+		t.Errorf("%v %q", err, went)
+	}
+}
+
 func TestRemove(t *testing.T) {
 	b, log := pc(t), running(t)
 	b.Catalog = filepath.Join(b.Root, "abgen", "catalog")
@@ -303,8 +313,8 @@ func TestRemove(t *testing.T) {
 	var went []string
 	var fails error
 	away := func(path string) error {
-		if _, err := os.Stat(login); err == nil && strings.HasSuffix(path, "homes/zeta") {
-			t.Error("Claude's login goes to the trash")
+		if _, err := os.Stat(login); err == nil {
+			t.Errorf("Claude still has its login, and %s goes to the trash", path)
 		}
 		if !b.Busy() {
 			t.Error("nobody may change the folder meanwhile")
@@ -320,6 +330,15 @@ func TestRemove(t *testing.T) {
 	if b.MayRemove("abgen-2") != nil || len(went) != 0 {
 		t.Errorf("went: %q", went)
 	}
+	// The login is where abgen doesn't reach it: nothing goes with it.
+	os.RemoveAll(filepath.Join(b.Data, "homes/zeta/.claude"))
+	os.Symlink(filepath.Join(b.Root, "zeta"), filepath.Join(b.Data, "homes/zeta/.claude"))
+	if err := b.Remove(t.Context(), "zeta", away); err == nil || !strings.Contains(err.Error(), "/logout") || len(went) != 0 {
+		t.Errorf("%v %q", err, went)
+	}
+	os.Remove(filepath.Join(b.Data, "homes/zeta/.claude"))
+	put(t, b.Data, map[string]string{"homes/zeta/.claude/.credentials.json": "a login", "caches/zeta/go-mod/x@v1/x.go": "x", "caches/abgen-2/a": "x"})
+	os.Chmod(filepath.Join(b.Data, "caches/zeta/go-mod/x@v1"), 0o555)
 	fails = errors.New("another disk")
 	if err := b.Remove(t.Context(), "zeta", away); !errors.Is(err, fails) || len(went) != 1 {
 		t.Errorf("%v: its conversations went without it: %q", err, went)
@@ -328,10 +347,13 @@ func TestRemove(t *testing.T) {
 	if err := b.Remove(t.Context(), "zeta", away); err != nil || !slices.Equal(went, []string{filepath.Join(b.Root, "zeta"), filepath.Join(b.Data, "homes", "zeta")}) {
 		t.Errorf("%v %q", err, went)
 	}
+	if left, _ := os.ReadDir(filepath.Join(b.Data, "caches")); len(left) != 1 || left[0].Name() != "abgen-2" {
+		t.Errorf("downloads: %v", left)
+	}
 	if b.Busy() {
 		t.Error("it is over")
 	}
-	if s := read(t, log); strings.Count(s, "stop --ignore --time=3 abgen-zeta\n") != 2 {
+	if s := read(t, log); strings.Count(s, "stop --ignore --time=3 abgen-zeta\n") != 3 {
 		t.Errorf("it still runs: %s", s)
 	}
 }

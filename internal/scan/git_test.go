@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"testing"
 	"time"
+
+	"github.com/abno525/abgen/internal/gitsafe"
 )
 
 // sh runs a shell script in dir with a git that has no settings of the owner's.
@@ -120,7 +122,12 @@ func TestNothingIsFetched(t *testing.T) {
 	sh(t, dir, `git init -q -b main src; cd src; git config uploadpack.allowFilter true
 echo 1 >a; git add a; git commit -qm 1; echo 2 >a; git commit -qam 2; cd ..
 git clone -q --filter=blob:none "file://$PWD/src" work`)
-	if out, err := git(context.Background(), filepath.Join(dir, "work"), "cat-file", "-p", "HEAD~1:a"); err == nil {
+	r, _, err := gitsafe.Open(filepath.Join(dir, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if out, err := git(context.Background(), r, "cat-file", "-p", "HEAD~1:a"); err == nil {
 		t.Errorf("fetched %q", out)
 	}
 }

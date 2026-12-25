@@ -80,13 +80,13 @@ func (m *Maker) names(t *testing.T) string {
 func TestSuggest(t *testing.T) {
 	for idea, want := range map[string]string{
 		"a page that shows tonight's ISS passes over Oslo": "tonights-iss",
-		"Strona o żółwiach i łódkach":                        "zolwiach-lodkach",
-		"Sudoku":                                             "sudoku",
-		"An app for the":                                     "an-app",
-		"\n\n  2048, but with cats!\nand more":               "2048-cats",
-		"日本":                                                 "project",
-		"":                                                   "project",
-		strings.Repeat("x", 90) + " y":                       strings.Repeat("x", 40),
+		"Strona o żółwiach i łódkach":                      "zolwiach-lodkach",
+		"Sudoku":                                           "sudoku",
+		"An app for the":                                   "an-app",
+		"\n\n  2048, but with cats!\nand more":             "2048-cats",
+		"日本":                                               "project",
+		"":                                                 "project",
+		strings.Repeat("x", 90) + " y":                     strings.Repeat("x", 40),
 	} {
 		if got := maker(t).Check(t.Context(), Order{Idea: idea, Template: "page"}); got.Name != want || got.Taken != "" {
 			t.Errorf("%q: %+v, want %s", idea, got, want)

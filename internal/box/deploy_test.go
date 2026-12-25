@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -87,14 +88,14 @@ func TestPodmanSettings(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(b.Root, "links/public/fonts/.claude/.cc-writes"), 0o755); err != nil { // empty, so harmless
 		t.Fatal(err)
 	}
-	for link, to := range map[string]string{"data": "../data", "settings.txt": "../.dev.vars", "c.txt": "../.git/config", "round": ".", "gone": "../nothing", "fine.txt": "../data/fine.txt"} {
+	for link, to := range map[string]string{"data": "../data", "settings.txt": "../.dev.vars", "c.txt": "../.git/config", "round": ".", "gone": "../nothing", "fine.txt": "../data/fine.txt", "me.txt": "/proc/self/environ", "sys": "/usr/share", "pc.txt": "/etc/hostname"} {
 		if err := os.Symlink(to, filepath.Join(b.Root, "links/public", link)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s, err = b.Settings(ctx, "links", "")
 	slices.Sort(s.Leaks)
-	if err != nil || strings.Join(s.Leaks, " ") != "public/.claude public/.npmrc public/.wrangler public/c.txt public/data/.env public/settings.txt" {
+	if err != nil || strings.Join(s.Leaks, " ") != "public/.claude public/.npmrc public/.wrangler public/c.txt public/data/.env public/me.txt public/pc.txt public/settings.txt public/sys" {
 		t.Errorf("links: %+v %v", s, err)
 	}
 	s, err = b.Settings(ctx, "toml", "")
@@ -121,12 +122,14 @@ func TestPodmanUpload(t *testing.T) {
 	t.Parallel()
 	const token = "token-that-must-not-show"
 	b, ctx, cf := pc(t), context.Background(), standin.New(token)
-	seen := ""
+	seen, sent := "", bytes.Buffer{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = io.NopCloser(io.TeeReader(r.Body, &sent))
 		if seen == "" { // while wrangler runs
 			inspect, _ := exec.Command("podman", "inspect", "abgen.upload-zz").Output()
 			args, _ := exec.Command("podman", "exec", "abgen.upload-zz", "sh", "-c", "cat /proc/[0-9]*/cmdline").Output()
-			seen = string(inspect) + string(args)
+			all, _ := exec.Command("podman", "exec", "abgen.upload-zz", "sh", "-c", "cat /proc/[0-9]*/environ /tmp/* /tmp/.* 2>/dev/null").Output()
+			seen = string(inspect) + string(args) + string(all)
 		}
 		cf.ServeHTTP(w, r)
 	}))
@@ -168,6 +171,23 @@ func TestPodmanUpload(t *testing.T) {
 	if _, err := b.Upload(ctx, "zz", up, &out); err != nil {
 		t.Errorf("with a program: %v\n%s", err, &out)
 	}
+	// What wrangler knows can be read through a link, as a file or as a part of the program.
+	for _, link := range []string{"public/about.txt", "src/about.txt"} {
+		if err := os.Symlink("/proc/self/environ", filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(t, b.Root, map[string]string{"zz/src/index.ts": "import hi from './about.txt';\nexport default { fetch: (): Response => new Response(hi) };"})
+	if s, err := b.Settings(ctx, "zz", ""); err != nil || strings.Join(s.Leaks, " ") != "public/about.txt" {
+		t.Errorf("a link to wrangler itself: %+v %v", s, err)
+	}
+	os.Remove(filepath.Join(dir, "public/about.txt"))
+	sent.Reset()
+	if _, err := b.Upload(ctx, "zz", up, &out); err != nil || !strings.Contains(sent.String(), "CLOUDFLARE_API_TOKEN=") || strings.Contains(sent.String(), token) {
+		t.Errorf("a program with wrangler's environment in it: %v, the token is in it: %v", err, strings.Contains(sent.String(), token))
+	}
+	os.Remove(filepath.Join(dir, "src/about.txt"))
+	put(t, b.Root, map[string]string{"zz/src/index.ts": "export default { fetch: (): Response => new Response('hi') };"})
 
 	cf.Put("zz-page", standin.Worker{Modified: time.Now(), From: "dash", Vars: map[string]string{"PRICE": "7"}}, "zz.example.org")
 	out.Reset()

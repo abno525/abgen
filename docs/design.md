@@ -20,7 +20,7 @@ This page keeps the decisions that the code alone doesn't explain.
 It protects against an agent's mistakes, not against hostile code.
 
 - **A container sees** the project's folder at its normal path, a home folder of
-  its own, and shared caches for downloads. It doesn't see other projects,
+  its own, and a folder for its downloads. It doesn't see other projects,
   `~/.ssh`, `~/.config`, the browser's data or Podman's socket.
 - **Limits to know about:** it reaches the internet and the home network, and an
   agent can read the key that it runs with.
@@ -28,6 +28,12 @@ It protects against an agent's mistakes, not against hostile code.
   `--map-guest-addr none` and `--outbound-if4`. Without the second one, whatever
   listens on all addresses could be reached through the addresses that the PC has
   for other containers. The PC's hosts file isn't copied in either.
+- **Downloads aren't shared** between projects. Cargo's settings and the programs
+  that `npx` starts are among them, so one project could change what runs in
+  another.
+- **SELinux** keeps containers out of your files, unless the files get another
+  label. abgen switches that off for its containers (`label=disable`) instead of
+  relabelling your projects.
 - **Settings are filtered.** Your theme, model, skills and plugins come along.
   `env`, hooks, permissions and MCP servers don't: they can hold keys, or start
   programs.
@@ -53,9 +59,14 @@ It protects against an agent's mistakes, not against hostile code.
   so a preview can't read or change anything of the panel's.
 - **A link never opens a project.** Only a click or a key in the panel does.
 - **A control shows only when it works.**
-- **Before the PC runs git in a project,** `internal/gitsafe` looks for hooks and
-  settings that would start a program. Only harmless settings pass. Otherwise the
-  list says "Git not checked".
+- **When the PC runs git for a project,** it uses a copy of the project's settings,
+  branches and index, which `internal/gitsafe` makes. An agent can change `.git`
+  at any moment, so a check of the original would be worth nothing a second
+  later. Git writes only into the copy. What the project should keep, such as the
+  first commit, is written into it without git, and never through a link that
+  leads out of its folder. With hooks, or settings that could start a program,
+  the list says "Git not checked": the copy leaves them out, and something that
+  belongs to a push might be missing then.
 
 ## Agents
 
@@ -104,12 +115,18 @@ It protects against an agent's mistakes, not against hostile code.
   silently takes an address from another Worker or DNS record, and drops domains
   that aren't in the settings any more. abgen looks for both itself.
 - **Tests and build** run in the project's container without any key.
+- **What goes online is what you saw.** If something was committed during the
+  tests, it stops. Changes that aren't committed do go online, and the version's
+  name at Cloudflare says so.
 - **The upload** runs in a container of its own, with abgen's version of
-  wrangler: the project's could be anything, and would get the token. The
-  project's folder is an overlay there that is thrown away. The settings are
-  compared once more with the ones that were shown, before the token is read.
+  wrangler. The project's folder is an overlay there that is thrown away. The
+  settings are compared once more with the ones that were shown.
+- **The Cloudflare token never enters a container.** wrangler talks to a small
+  relay in the panel, with a pass that is good for this one upload, and the relay
+  puts the token in. wrangler follows links, so a link to its own environment
+  could otherwise publish the token as a file of the site.
 - **Files that must not be public stop it,** such as `.git`, `.env*` and private
-  keys in the folder of static files. wrangler would publish them.
+  keys in the folder of static files, and links that lead out of the project.
 - **A new address** is looked up at the zone's own servers. If the PC were asked
   too early, it would remember for half an hour that it isn't there.
 - **Limits:** no way back to an older version, no Pages projects, no

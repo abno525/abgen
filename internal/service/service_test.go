@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,31 @@ func TestInstall(t *testing.T) {
 		if _, err := os.Lstat(f); err == nil {
 			t.Errorf("%s is still there", f)
 		}
+	}
+}
+
+// The file may have been replaced since this program was started from it.
+func TestInstallsWhatRuns(t *testing.T) {
+	if at := os.Getenv("ABGEN_TEST_SELF"); at != "" { // the program in question
+		if err := errors.Join(os.Remove(at), os.WriteFile(at, []byte("another one"), 0o755), enable(os.Getenv("ABGEN_TEST_HOME"))); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	home, _ := setup(t, "")
+	b, err := os.ReadFile("/proc/self/exe")
+	at := filepath.Join(t.TempDir(), "abgen")
+	if err := errors.Join(err, os.WriteFile(at, b, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(at, "-test.run=^TestInstallsWhatRuns$")
+	cmd.Env = append(os.Environ(), "ABGEN_TEST_SELF="+at, "ABGEN_TEST_HOME="+home)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	program, _ := files(home)
+	if got, _ := os.ReadFile(program); string(got) != string(b) {
+		t.Errorf("it installed another file, of %d bytes", len(got))
 	}
 }
 

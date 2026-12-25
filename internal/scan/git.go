@@ -41,15 +41,13 @@ type Branch struct {
 	Last    time.Time `json:"last"` // the newest commit
 }
 
-func git(ctx context.Context, dir string, args ...string) ([]string, error) {
+func git(ctx context.Context, r *gitsafe.Repo, args ...string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
-	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0",
-		"GIT_DIR=.git", "GIT_WORK_TREE=.", // this repository or none: gitsafe checked no other
-		"GIT_NO_LAZY_FETCH=1"} // reading must not contact the remote
+	cmd.Dir = r.Dir
+	cmd.Env = append(r.Env(), "PATH="+os.Getenv("PATH"), "HOME="+os.Getenv("HOME"), "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if ctx.Err() == context.DeadlineExceeded {
@@ -65,18 +63,19 @@ func git(ctx context.Context, dir string, args ...string) ([]string, error) {
 	return nil, err
 }
 
-// ReadGit reads the state of the repository in dir. It runs git only if nothing
-// in the folder could make git start a program.
+// ReadGit reads the state of the repository in dir.
 func ReadGit(ctx context.Context, dir string) Git {
 	var g Git
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 		return g
 	}
 	g.Repo = true
-	if g.Unsafe = gitsafe.Check(dir); len(g.Unsafe) > 0 {
-		return g
+	r, why, err := gitsafe.Open(dir)
+	defer r.Close()
+	if g.Unsafe = why; err == nil && len(why) == 0 {
+		err = g.read(ctx, r)
 	}
-	if err := g.read(ctx, dir); err != nil {
+	if err != nil {
 		g.Err = err.Error()
 	}
 	return g
@@ -85,17 +84,22 @@ func ReadGit(ctx context.Context, dir string) Git {
 // Head is the newest commit in dir, as its short number and its first line. It
 // is empty if there is none, or if git can't be run there.
 func Head(ctx context.Context, dir string) string {
-	if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.IsDir() || len(gitsafe.Check(dir)) > 0 {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 		return ""
 	}
-	if l, err := git(ctx, dir, "log", "-1", "--no-show-signature", "--format=%h %s"); err == nil && len(l) == 1 {
+	r, why, err := gitsafe.Open(dir)
+	defer r.Close()
+	if err != nil || len(why) > 0 {
+		return ""
+	}
+	if l, err := git(ctx, r, "log", "-1", "--no-show-signature", "--format=%h %s"); err == nil && len(l) == 1 {
 		return l[0]
 	}
 	return ""
 }
 
-func (g *Git) read(ctx context.Context, dir string) error {
-	status, err := git(ctx, dir, "status", "--porcelain=v2", "--branch", "--ignore-submodules=all")
+func (g *Git) read(ctx context.Context, r *gitsafe.Repo) error {
+	status, err := git(ctx, r, "status", "--porcelain=v2", "--branch", "--ignore-submodules=all")
 	if err != nil {
 		return err
 	}
@@ -110,7 +114,7 @@ func (g *Git) read(ctx context.Context, dir string) error {
 			g.Dirty++
 		}
 	}
-	remotes, err := git(ctx, dir, "remote")
+	remotes, err := git(ctx, r, "remote")
 	if err != nil {
 		return err
 	}
@@ -118,7 +122,7 @@ func (g *Git) read(ctx context.Context, dir string) error {
 	if !commits {
 		return nil
 	}
-	last, err := git(ctx, dir, "rev-list", "--timestamp", "-1", "HEAD")
+	last, err := git(ctx, r, "rev-list", "--timestamp", "-1", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -126,12 +130,12 @@ func (g *Git) read(ctx context.Context, dir string) error {
 	if g.Remotes == 0 {
 		return nil // everything is only here; a count says nothing more
 	}
-	out, err := git(ctx, dir, "rev-list", "--timestamp", "HEAD", "--not", "--remotes")
+	out, err := git(ctx, r, "rev-list", "--timestamp", "HEAD", "--not", "--remotes")
 	if err != nil {
 		return err
 	}
 	g.Unpushed, g.OldestOut = len(out), oldest(out)
-	if g.Leftover, err = leftover(ctx, dir); err != nil {
+	if g.Leftover, err = leftover(ctx, r); err != nil {
 		first, _, _ := strings.Cut(err.Error(), "\n")
 		g.LeftoverErr = first // what is known about this branch still counts
 	}
@@ -151,19 +155,19 @@ func oldest(lines []string) (t time.Time) {
 	return t
 }
 
-func leftover(ctx context.Context, dir string) ([]Branch, error) {
-	any, err := git(ctx, dir, "rev-list", "-1", "--branches", "--not", "--remotes", "HEAD")
+func leftover(ctx context.Context, r *gitsafe.Repo) ([]Branch, error) {
+	any, err := git(ctx, r, "rev-list", "-1", "--branches", "--not", "--remotes", "HEAD")
 	if err != nil || len(any) == 0 {
 		return nil, err
 	}
 	base := "HEAD"
-	for _, r := range []string{"origin/HEAD", "origin/main", "origin/master"} {
-		if c, err := git(ctx, dir, "rev-parse", "-q", "--verify", "refs/remotes/"+r+"^{commit}"); err == nil && len(c) == 1 {
+	for _, b := range []string{"origin/HEAD", "origin/main", "origin/master"} {
+		if c, err := git(ctx, r, "rev-parse", "-q", "--verify", "refs/remotes/"+b+"^{commit}"); err == nil && len(c) == 1 {
 			base = c[0]
 			break
 		}
 	}
-	refs, err := git(ctx, dir, "for-each-ref", "--format=%(committerdate:unix) %(refname)", "refs/heads")
+	refs, err := git(ctx, r, "for-each-ref", "--format=%(committerdate:unix) %(refname)", "refs/heads")
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +179,7 @@ func leftover(ctx context.Context, dir string) ([]Branch, error) {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			_, ref, _ := strings.Cut(ref, " ")
-			counts[i], errs[i] = missing(ctx, dir, base, ref)
+			counts[i], errs[i] = missing(ctx, r, base, ref)
 		})
 	}
 	wg.Wait()
@@ -193,8 +197,8 @@ func leftover(ctx context.Context, dir string) ([]Branch, error) {
 // missing counts the commits of ref that exist only here and whose change isn't
 // in base. `git cherry` compares the changes, so a commit that was picked or
 // rebased into base doesn't count.
-func missing(ctx context.Context, dir, base, ref string) (int, error) {
-	own, err := git(ctx, dir, "rev-list", "--no-merges", ref, "--not", "--remotes", "HEAD")
+func missing(ctx context.Context, r *gitsafe.Repo, base, ref string) (int, error) {
+	own, err := git(ctx, r, "rev-list", "--no-merges", ref, "--not", "--remotes", "HEAD")
 	if err != nil || len(own) == 0 {
 		return 0, err
 	}
@@ -202,7 +206,7 @@ func missing(ctx context.Context, dir, base, ref string) (int, error) {
 	for _, c := range own {
 		local[c] = true
 	}
-	cherry, err := git(ctx, dir, "cherry", base, ref)
+	cherry, err := git(ctx, r, "cherry", base, ref)
 	n := 0
 	for _, l := range cherry {
 		if c, ok := strings.CutPrefix(l, "+ "); ok && local[c] {

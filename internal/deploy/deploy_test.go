@@ -128,6 +128,7 @@ type boxes struct {
 	settings  box.Settings
 	built     *box.Settings // after a build
 	meanwhile func()        // during the build
+	uploading func()
 	ran       []string
 	fail      map[string]error
 	hang      string
@@ -158,6 +159,9 @@ func (b *boxes) Run(ctx context.Context, name, script string, out io.Writer) err
 func (b *boxes) Upload(ctx context.Context, name string, u box.Upload, out io.Writer) (string, error) {
 	b.ran, b.up = append(b.ran, "upload"), u
 	io.WriteString(out, b.says)
+	if b.uploading != nil {
+		b.uploading()
+	}
 	if b.hang == "upload" {
 		close(b.hung)
 		<-ctx.Done()
@@ -320,6 +324,37 @@ func TestDeployStops(t *testing.T) {
 				t.Errorf("ran %v", b.boxes.ran)
 			}
 		})
+	}
+}
+
+// What goes online is the commit that the owner saw.
+func TestDeployWhatWasSeen(t *testing.T) {
+	t.Parallel()
+	b := setup(t)
+	sh := func(script string) {
+		t.Helper()
+		cmd := exec.Command("sh", "-ec", script)
+		cmd.Dir = filepath.Join(b.Root, "shop")
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.com", "GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	sh("git init -q -b main; git add .; git commit -qm one")
+	if j := b.deploy(t, nil); !j.Online || !strings.HasSuffix(b.boxes.up.Message, " one") || j.Note != "" {
+		t.Errorf("%+v %q", j, b.boxes.up.Message)
+	}
+	b.boxes.meanwhile = func() { sh("echo x >new") }
+	if j := b.deploy(t, nil); !j.Online || !strings.HasSuffix(b.boxes.up.Message, " one + changes") {
+		t.Errorf("with changes: %+v %q", j, b.boxes.up.Message)
+	}
+	b.boxes.ran, b.boxes.meanwhile = nil, func() { sh("git add .; git commit -qm two") }
+	if j := b.deploy(t, nil); j.Online || j.Offer != OfferLook || !strings.Contains(j.Error, " two") || slices.Contains(b.boxes.ran, "upload") {
+		t.Errorf("a commit during the build: %+v %v", j, b.boxes.ran)
+	}
+	b.boxes.meanwhile, b.boxes.uploading = nil, func() { sh("git commit -q --allow-empty -m three") }
+	if j := b.deploy(t, nil); !j.Online || !strings.Contains(j.Note, "during the upload") {
+		t.Errorf("a commit during the upload: %+v", j)
 	}
 }
 

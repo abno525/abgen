@@ -104,6 +104,8 @@ func (b *Boxes) args(name, netif string, memory bool) []string {
 	project := filepath.Join(b.Root, name)
 	args := []string{"run", "--rm", "--init", "--hostname=abgen",
 		"--userns=keep-id", "--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=2048", "--oom-score-adj=600",
+		// SELinux would keep it out of the project, unless all its files got another label.
+		"--security-opt=label=disable",
 		// Without a way back to the PC: not by its own address, nor by those it has
 		// for other containers and VMs (what goes out must leave through netif), nor
 		// by name. A server inside that only listens on 127.0.0.1 still has a preview.
@@ -112,7 +114,7 @@ func (b *Boxes) args(name, netif string, memory bool) []string {
 		"--passwd-entry=$USERNAME:*:$UID:$GID:$NAME:" + b.Home + ":/bin/sh", // ssh doesn't ask HOME
 		"--volume=" + filepath.Join(b.Data, "homes", name) + ":" + b.Home,
 		"--volume=" + filepath.Join(b.Data, "tools") + ":/opt/abgen:ro",
-		"--volume=" + filepath.Join(b.Data, "cache") + ":/cache",
+		"--volume=" + b.cache(name) + ":/cache",
 		"--volume=" + project + ":" + project, "--workdir=" + project,
 	}
 	if in, err := filepath.Rel(project, b.Catalog); b.Catalog != "" && err == nil && filepath.IsLocal(in) {
@@ -153,7 +155,7 @@ func (b *Boxes) prepare(ctx context.Context, name string) (netif string, memory 
 	if err := b.common(ctx); err != nil {
 		return "", false, err
 	}
-	if err := b.prepareHome(name); err != nil {
+	if err := errors.Join(b.prepareHome(name), os.MkdirAll(b.cache(name), 0o755)); err != nil {
 		return "", false, err
 	}
 	limits, _ := podman(ctx, nil, "info", "--format={{.Host.CgroupControllers}}")
@@ -190,7 +192,24 @@ func (b *Boxes) common(ctx context.Context) error {
 	if err := build(ctx, image.Main); err != nil {
 		return err
 	}
-	return errors.Join(b.syncTools(), os.MkdirAll(filepath.Join(b.Data, "cache"), 0o755))
+	return b.syncTools()
+}
+
+// cache is where a project's downloads are. No other project uses them: a program
+// or a setting in there would run or count in all of them.
+func (b *Boxes) cache(name string) string { return filepath.Join(b.Data, "caches", name) }
+
+// dropCache deletes a project's downloads. Go makes the folders of its own
+// read-only.
+func (b *Boxes) dropCache(name string) error {
+	dir := b.cache(name)
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 func (b *Boxes) running(ctx context.Context, name string) bool {
@@ -233,6 +252,9 @@ func stop(ctx context.Context, name string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, err := podman(ctx, nil, "stop", "--ignore", "--time=3", container(name))
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil // then nothing runs
+	}
 	return err
 }
 
@@ -250,7 +272,7 @@ func (b *Boxes) MayRemove(name string) error {
 // Remove ends the project's container, and lets away move the project's folder
 // and its home, which has the conversations, to where the owner can get them
 // back. If the folder can't be moved, neither is its home. Claude's login isn't
-// kept.
+// kept, and neither are the downloads.
 func (b *Boxes) Remove(ctx context.Context, name string, away func(path string) error) error {
 	if err := b.MayRemove(name); err != nil {
 		return err
@@ -259,11 +281,14 @@ func (b *Boxes) Remove(ctx context.Context, name string, away func(path string) 
 	if err := stop(ctx, name); err != nil {
 		return err
 	}
+	home := filepath.Join(b.Data, "homes", name)
+	if err := logout(home); err != nil {
+		return err
+	}
 	if err := away(filepath.Join(b.Root, name)); err != nil {
 		return err
 	}
-	home := filepath.Join(b.Data, "homes", name)
-	return errors.Join(logout(home), away(home))
+	return errors.Join(away(home), b.dropCache(name))
 }
 
 // logout removes the login that Claude Code has in a project's home folder. In a
@@ -277,7 +302,7 @@ func logout(home string) error {
 	}
 	defer root.Close()
 	if err := root.Remove(".claude/.credentials.json"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("Claude's login is still in %s: %w", home, err)
+		return fmt.Errorf("Claude's login can't be removed. Open the project and type /logout in its Claude tab first (%w)", err)
 	}
 	return nil
 }

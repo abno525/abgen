@@ -12,6 +12,11 @@ const EXAMPLE = /\.(example|sample|template)$/;
 const secret = (path) => path.split("/").some((n) => PRIVATE.test(n) && !EXAMPLE.test(n));
 const key = (path) => /\.(pem|key)$/.test(path) && /PRIVATE KEY/.test(readFileSync(path, "latin1").slice(0, 4096));
 
+// What a link leads to outside the project is nobody's to publish: wrangler's own
+// environment is there as a file, too.
+const home = realpathSync(process.cwd());
+const outside = (real) => real !== home && !real.startsWith(home + "/");
+
 // Claude Code leaves empty folders called .claude wherever it works.
 const empty = (dir) => !readdirSync(dir, { recursive: true, withFileTypes: true }).some((e) => !e.isDirectory());
 
@@ -26,8 +31,8 @@ function leaks(dir) {
       if (found.length > 9 || rules.ignores(rel) || rules.ignores(rel + "/")) continue;
       if (!existsSync(path)) continue; // a link to nowhere
       const real = realpathSync(path), folder = statSync(path).isDirectory();
-      if (folder && empty(real)) continue;
-      if (secret(name) || secret(relative(process.cwd(), real)) || (!folder && (key(path) || key(real)))) found.push(relative(process.cwd(), path));
+      if (folder && !outside(real) && empty(real)) continue;
+      if (outside(real) || secret(name) || secret(relative(home, real)) || (!folder && (key(path) || key(real)))) found.push(relative(process.cwd(), path));
       else if (folder && !above.includes(real)) walk(path, [...above, real]);
     }
   };
