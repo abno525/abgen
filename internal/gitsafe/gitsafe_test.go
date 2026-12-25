@@ -243,8 +243,14 @@ func TestSave(t *testing.T) {
 		if out, err := git(t, r, "commit", "-qm", "one"); err != nil {
 			t.Fatal(out)
 		}
+		if auto, _ := git(t, r, "config", "--get", "maintenance.auto"); auto != "false" {
+			t.Errorf("git goes on in the background: %q", auto)
+		}
 		if err := r.SaveCommit(); err != nil {
 			t.Fatalf("%s: %v", what, err)
+		}
+		if s := sh(t, dir, "git config --get maintenance.auto || true"); s != "" {
+			t.Errorf("the project has that setting now: %s", s)
 		}
 		if err := errors.Join(r.SaveRemote("origin", "https://github.com/me/x.git"), r.SaveBranch("origin", sh(t, dir, "git branch --show-current"), sh(t, dir, "git rev-parse HEAD"), true)); err != nil {
 			t.Errorf("%s: %v", what, err)

@@ -29,7 +29,7 @@ func TestInstall(t *testing.T) {
 		if err := Install(home); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		if got := asked(); got != "--user daemon-reload\n--user enable abgen.service\n--user restart abgen.service\n--user is-active abgen.service\n" {
+		if got := asked(); got != "--user daemon-reload\n--user is-active graphical-session.target\n--user enable abgen.service\n--user restart abgen.service\n--user is-active abgen.service\n" {
 			t.Errorf("%s: %s", what, got)
 		}
 		self, _ := os.Executable()
@@ -91,6 +91,50 @@ func TestInstallFails(t *testing.T) {
 	}
 }
 
+// Some desktops don't tell systemd when they are there.
+func TestOtherDesktops(t *testing.T) {
+	home, _ := setup(t, `[ "$3" != graphical-session.target ]`)
+	l, at := Login{home}, autostart(home)
+	if err := l.Turn(true); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(at); !strings.Contains(string(b), "\nExec=sh -c \"") || !strings.Contains(string(b), "systemctl --user start abgen.service\"\n") {
+		t.Errorf("%s", b)
+	}
+	if err := l.Turn(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(at); err == nil {
+		t.Error("it still starts at login")
+	}
+	if err := errors.Join(Install(home), Uninstall(home)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(at); err == nil {
+		t.Error("it is left behind")
+	}
+	home, _ = setup(t, "")
+	Login{home}.Turn(true)
+	if _, err := os.Stat(autostart(home)); err == nil {
+		t.Error("systemd starts it already")
+	}
+}
+
+func TestDiffers(t *testing.T) {
+	home, _ := setup(t, "")
+	if Differs(home) {
+		t.Error("none is installed")
+	}
+	if err := Install(home); err != nil || Differs(home) {
+		t.Errorf("it is the same: %v", err)
+	}
+	program, _ := files(home)
+	os.WriteFile(program, []byte("older"), 0o755)
+	if !Differs(home) {
+		t.Error("it is another one")
+	}
+}
+
 func TestLogin(t *testing.T) {
 	home, asked := setup(t, `[ "$2" != is-enabled ] || [ -e "$0.on" ]`)
 	program, service := files(home)
@@ -103,7 +147,7 @@ func TestLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The panel that runs now goes on: nothing is started or restarted.
-	if got := asked(); got != "--user daemon-reload\n--user enable abgen.service\n" {
+	if got := asked(); got != "--user daemon-reload\n--user is-active graphical-session.target\n--user enable abgen.service\n" {
 		t.Error(got)
 	}
 	self, _ := os.Executable()

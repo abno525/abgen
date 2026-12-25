@@ -85,6 +85,7 @@ func Handler(parts Parts) http.Handler {
 	mux.HandleFunc("POST /api/ideas", v.keep)
 	mux.HandleFunc("GET /pictures/{name}", v.picture)
 	mux.HandleFunc("GET /api/work", v.work)
+	mux.HandleFunc("GET /api/image", func(w http.ResponseWriter, _ *http.Request) { send(w, http.StatusOK, v.Boxes.Making()) })
 	mux.HandleFunc("POST /api/work/{name}", v.open)
 	mux.HandleFunc("DELETE /api/work/{name}", v.stop)
 	mux.HandleFunc("GET /api/work/{name}/{tab}", v.terminal)

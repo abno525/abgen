@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/abno525/abgen/image"
 )
 
 func TestArgs(t *testing.T) {
@@ -53,6 +55,35 @@ func TestArgs(t *testing.T) {
 	}
 	if !slices.Contains(b.runArgs("a", 1, "eth0", true), "--memory=4g") {
 		t.Error("no memory limit where there could be one")
+	}
+}
+
+// The first opening takes minutes. The page says how far it is.
+func TestMaking(t *testing.T) {
+	bin, b := t.TempDir(), &Boxes{Data: t.TempDir()}
+	put(t, bin, map[string]string{"podman": `#!/bin/sh
+case $1 in
+image) exit 1 ;;
+build) printf '[1/4] STEP 1/2: FROM x\nSTEP 7/21: RUN apt-get STEP 9/9:\nGet:1 http'; while [ ! -e ` + bin + `/go ]; do sleep 0.02; done
+  echo '...'; echo 'Error: no space left' >&2; exit 1 ;;
+esac
+`})
+	os.Chmod(filepath.Join(bin, "podman"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if b.Making() != (Making{}) {
+		t.Error("nothing is being made")
+	}
+	ended := make(chan error)
+	go func() { ended <- b.build(t.Context(), image.Deploy) }()
+	for n := 0; b.Making() != (Making{7, 21}); n++ {
+		if n > 300 {
+			t.Fatalf("%+v", b.Making())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	put(t, bin, map[string]string{"go": ""})
+	if err := <-ended; err == nil || !strings.Contains(err.Error(), "no space left") || b.Making() != (Making{}) {
+		t.Errorf("%v %+v", err, b.Making())
 	}
 }
 

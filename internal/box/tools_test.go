@@ -240,9 +240,7 @@ func TestHome(t *testing.T) {
 	if s := read(t, dir, ".gitconfig"); !strings.Contains(s, "Ann") || !strings.Contains(s, "ann@example.com") {
 		t.Errorf("git: %s", s)
 	}
-	if !strings.Contains(read(t, dir, ".omp/agent/models.yml"), "https://api.deepseek.com") {
-		t.Error("omp doesn't know DeepSeek")
-	}
+
 	put(t, dir, map[string]string{".claude/settings.json": `{"theme":"light"}`})
 	if err := b.prepareHome("zeta"); err != nil || read(t, dir, ".claude/settings.json") != `{"theme":"light"}` {
 		t.Error("a choice made inside was overwritten:", err)

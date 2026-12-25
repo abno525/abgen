@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +37,7 @@ type Boxes struct {
 
 	locks  sync.Map   // by project: it is opened or stopped, not both at once
 	shared sync.Mutex // the image and the tools belong to all
+	making making
 	busy   atomic.Int32
 }
 
@@ -189,10 +192,10 @@ func (b *Boxes) lock(name string) func() {
 func (b *Boxes) common(ctx context.Context) error {
 	b.shared.Lock()
 	defer b.shared.Unlock()
-	if err := build(ctx, image.Main); err != nil {
+	if err := b.syncTools(); err != nil { // first, because it says soon what is missing
 		return err
 	}
-	return b.syncTools()
+	return b.build(ctx, image.Main)
 }
 
 // cache is where a project's downloads are. No other project uses them: a program
@@ -217,8 +220,55 @@ func (b *Boxes) running(ctx context.Context, name string) bool {
 	return err == nil && out == "true"
 }
 
+// Making is an image that is being made: how far it is.
+type Making struct {
+	Step int `json:"step"`
+	Of   int `json:"of"` // 0: none is being made
+}
+
+// making reads that from what podman says.
+type making struct {
+	mu   sync.Mutex
+	now  Making
+	line []byte
+}
+
+var step = regexp.MustCompile(`^(?:\[\d+/\d+\] )?STEP (\d+)/(\d+):`)
+
+func (m *making) Write(p []byte) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range p {
+		if c != '\n' {
+			if len(m.line) < 100 {
+				m.line = append(m.line, c)
+			}
+			continue
+		}
+		if at := step.FindSubmatch(m.line); at != nil {
+			m.now.Step, _ = strconv.Atoi(string(at[1]))
+			m.now.Of, _ = strconv.Atoi(string(at[2]))
+		}
+		m.line = m.line[:0]
+	}
+	return len(p), nil
+}
+
+func (m *making) set(now Making) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.now, m.line = now, nil
+}
+
+// Making says how far the image is that somebody waits for.
+func (b *Boxes) Making() Making {
+	b.making.mu.Lock()
+	defer b.making.mu.Unlock()
+	return b.making.now
+}
+
 // build makes an image if its files changed, and removes the one before.
-func build(ctx context.Context, i image.Image) error {
+func (b *Boxes) build(ctx context.Context, i image.Image) error {
 	if _, err := podman(ctx, nil, "image", "exists", i.Tag()); err == nil {
 		return nil
 	}
@@ -230,7 +280,9 @@ func build(ctx context.Context, i image.Image) error {
 	if err := os.CopyFS(dir, i.Files); err != nil {
 		return err
 	}
-	if _, err := podman(ctx, nil, "build", "--quiet", "--tag="+i.Tag(), dir); err != nil {
+	b.making.set(Making{1, 1}) // until podman says it
+	defer b.making.set(Making{})
+	if _, err := podmanTo(ctx, &b.making, nil, "build", "--tag="+i.Tag(), dir); err != nil {
 		return fmt.Errorf("the container image can't be built: %w", err)
 	}
 	old, _ := podman(ctx, nil, "images", "--filter=reference="+i.Repo, "--format={{.Repository}}:{{.Tag}}")
@@ -362,10 +414,18 @@ func answers(ctx context.Context, port int) bool {
 
 // podman runs one command. Its error is what podman said last.
 func podman(ctx context.Context, stdin []byte, args ...string) (string, error) {
+	return podmanTo(ctx, nil, stdin, args...)
+}
+
+// podmanTo also passes on what podman says, while it says it.
+func podmanTo(ctx context.Context, to io.Writer, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "podman", args...)
 	cmd.Stdin, cmd.WaitDelay = bytes.NewReader(stdin), time.Second
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
+	if to != nil {
+		cmd.Stdout = to
+	}
 	err := cmd.Run()
 	if err != nil {
 		lines := strings.Split(strings.TrimSpace(errs.String()), "\n")

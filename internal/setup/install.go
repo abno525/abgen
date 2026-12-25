@@ -1,13 +1,17 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +25,7 @@ var needs = []struct {
 	{"Git", "git", nil},
 	{"Podman", "podman", map[string]string{"apt-get": "podman uidmap"}},
 	{"passt, for Podman's network", "pasta", map[string]string{"": "passt"}},
+	{"curl, for installers", "curl", nil},
 	{"gh, for GitHub", "gh", map[string]string{"pacman": "github-cli"}},
 	{"ssh, for other machines", "ssh", map[string]string{"": "openssh-clients", "apt-get": "openssh-client", "pacman": "openssh"}},
 	{"notify-send, for notes on the desktop", "notify-send", map[string]string{"zypper": "libnotify-tools", "dnf": "libnotify", "apt-get": "libnotify-bin", "pacman": "libnotify"}},
@@ -46,11 +51,39 @@ func (s *Setup) Plan(what string) Plan {
 	if script := installers[what]; script != "" {
 		return Plan{[]string{what}, script}
 	}
+	if what == "ids" {
+		as, then := s.ids()
+		return Plan{[]string{"a range of ids for " + s.name()}, "sudo " + as + " && " + then}
+	}
 	names, command := s.missing()
 	if command != "" {
 		command = "sudo " + strings.ReplaceAll(command, " && ", " && sudo ")
 	}
 	return Plan{names, command}
+}
+
+// ids gives the owner's user a range of ids for containers, which some systems
+// don't do by themselves. The first command is for root, the other one isn't.
+func (s *Setup) ids() (asRoot, then string) {
+	from := 100000
+	for _, file := range []string{"subuid", "subgid"} {
+		b, _ := os.ReadFile(filepath.Join(cmp.Or(s.etc, "/etc"), file))
+		for l := range strings.Lines(string(b)) {
+			if p := strings.Split(strings.TrimSpace(l), ":"); len(p) == 3 {
+				at, _ := strconv.Atoi(p[1])
+				n, _ := strconv.Atoi(p[2])
+				from = max(from, at+n)
+			}
+		}
+	}
+	return fmt.Sprintf("usermod --add-subuids %d-%d --add-subgids %[1]d-%[2]d '%s'", from, from+65535, strings.ReplaceAll(s.name(), "'", `'\''`)), "podman system migrate"
+}
+
+func (s *Setup) name() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return os.Getenv("USER")
 }
 
 func (s *Setup) missing() (names []string, command string) {
@@ -159,6 +192,17 @@ func (s *Setup) Install(what string) error {
 			}
 			return nil
 		}
+	} else if what == "ids" {
+		as, then := s.ids()
+		cmd = exec.Command("sh", "-c", "pkexec "+as+" && "+then)
+		check = func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), looking)
+			defer cancel()
+			if p := s.podman(ctx); p.State != "ready" {
+				return errors.New(p.Note)
+			}
+			return nil
+		}
 	} else {
 		return fmt.Errorf("there is nothing called %q to install", what)
 	}
@@ -175,12 +219,13 @@ func (s *Setup) Install(what string) error {
 	go func() { // not tied to the page: closing it doesn't stop an installation
 		err := cmd.Run()
 		var exit *exec.ExitError
+		asks := what == "programs" || what == "ids"
 		switch {
 		case err == nil:
 			err = check()
-		case what == "programs" && errors.Is(err, exec.ErrNotFound), what == "programs" && errors.As(err, &exit) && exit.ExitCode() == 127:
+		case asks && errors.Is(err, exec.ErrNotFound), asks && errors.As(err, &exit) && exit.ExitCode() == 127:
 			err = errors.New("this desktop can't ask for your password here. Run the command in a terminal instead")
-		case what == "programs" && errors.As(err, &exit) && exit.ExitCode() == 126:
+		case asks && errors.As(err, &exit) && exit.ExitCode() == 126:
 			err = errors.New("the question for your password was closed")
 		default:
 			err = fmt.Errorf("it didn't work (%w)", err)

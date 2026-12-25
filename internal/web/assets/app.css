@@ -43,7 +43,7 @@ h1 { display: inline; font: inherit; color: var(--txt); }
 #idea:focus { border-color: var(--selb); z-index: 1; }
 #search { border-radius: 0 4px 4px 0; padding-left: 12px; }
 #how { grid-area: 2 / 1 / 3 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-#how > label { display: flex; align-items: center; gap: 7px; color: var(--dim); }
+#how > label, #how > span, #how > span > label { display: flex; align-items: center; gap: 7px; color: var(--dim); }
 #new-name { width: 190px; font-family: var(--mono); color: var(--txt); }
 #templates { display: flex; }
 #templates label { display: flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--line); cursor: pointer; }

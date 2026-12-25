@@ -6,7 +6,7 @@
 const PARTS = { git: "Git", podman: "Podman", claude: "Claude Code", github: "GitHub", cloudflare: "Cloudflare", deepseek: "DeepSeek" };
 const NEEDED = ["git", "podman", "claude"];
 const NEXT = {
-  programs: ["Install…", () => install("programs")], claude: ["Install…", () => install("claude")], omp: ["Install…", () => install("omp")],
+  programs: ["Install…", () => install("programs")], ids: ["Allow…", () => install("ids")], claude: ["Install…", () => install("claude")], omp: ["Install…", () => install("omp")],
   identity: ["Set…", askIdentity], github: ["Connect…", connectGitHub],
   cloudflare: ["Connect…", () => askToken(() => lookAt("cloudflare"))], key: ["Add key…", askKey],
 };
@@ -35,6 +35,7 @@ async function lookAt(id) {
     now = { state: "broken", note: sentence(err.message) };
   }
   if (tries[id] === nr) parts[id] = now;
+  if (id === "github" && now.state !== "broken") gitHub(now.state === "ready"); // offline, it may still be connected
   drawSettings();
   return now;
 }
@@ -43,7 +44,8 @@ const lookAtAll = () => Promise.all(Object.keys(PARTS).map(lookAt));
 function openSettings(hello) {
   welcome = hello;
   compose("settings", welcome ? "Welcome to abgen" : "Settings", [], "", button("Check again", lookAtAll, { className: "side" }), shut("settings", "Close"));
-  $("#settings .away").focus();
+  if (!welcome) $("#settings .away").focus();
+  else Object.assign($("#settings-what"), { tabIndex: -1 }).focus(); // a space that was meant for something else mustn't close it
   lookAtAll();
   loadOwn();
   api("GET", "/api/setup/start").then(({ on }) => { atLogin = on; drawSettings(); }, () => {});
@@ -144,6 +146,7 @@ const field = (label, props) => el("label", {}, label, el("input", { autocomplet
 
 const INSTALLS = {
   programs: ["Install programs", "abgen runs this. Your desktop asks for your password first."],
+  ids: ["Let your user run containers", "abgen runs this. It gives your user a range of ids that only containers use. Your desktop asks for your password first."],
   claude: ["Install Claude Code", "abgen runs Anthropic's installer. It puts Claude Code into your home folder."],
   omp: ["Install omp", "omp is a second agent, which works with DeepSeek. abgen runs its makers' installer, which puts it into your home folder."],
 };
@@ -164,7 +167,7 @@ async function install(what) {
     what === "programs" && text(`Missing on this PC: ${(plan.names ?? []).join("; ")}.`),
     ...(plan.command ? [text(how), lines([plan.command]), text("You can also run it in a terminal yourself, and then choose “Check again”.", "dim")]
       : [text("abgen doesn't know how to install programs on this Linux. Install them the way you usually do, and then choose “Check again”.")]),
-  ], "", shut("setting", plan.command ? "Cancel" : "Close"), plan.command ? primary("Install") : null);
+  ], "", shut("setting", plan.command ? "Cancel" : "Close"), plan.command ? primary(what === "ids" ? "Allow" : "Install") : null);
 }
 
 async function startInstall(a, what) {
@@ -188,7 +191,15 @@ async function followInstall() {
   let ran = !!job && !job.ended;
   try {
     for (;;) {
-      job = await api("GET", "/api/setup/job");
+      const was = job;
+      try {
+        job = await api("GET", "/api/setup/job");
+      } catch (err) {
+        if (!ran) throw err;
+        await new Promise((ok) => setTimeout(ok, 2000)); // abgen may just be started again
+        continue;
+      }
+      if (ran && !job.what) job = { what: was.what, ended: true, output: was.output, error: "The panel was started again meanwhile, so it isn't known how this ended. Close this, and choose “Check again”." };
       if (!job.what || (job.ended && !ran)) break; // an old one
       ran = true;
       if (dialogue?.kind === "install") drawInstall();
@@ -329,7 +340,17 @@ addEventListener("DOMContentLoaded", async () => {
     history.replaceState(null, "", "/" + location.hash);
     return openSettings(false);
   }
+  lookAt("github"); // for the form
   if (location.hash.length > 1) return; // on the way to a project
   const [, ...now] = await Promise.all([loadOwn(), ...NEEDED.map(lookAt)]);
-  if ((yours?.first || now.some((p) => p.needed)) && !$("dialog[open]")) openSettings(true);
+  const hello = () => { if ((yours?.first || now.some((p) => p.needed)) && !$("dialog[open]")) openSettings(true); };
+  // Whoever began to write an idea meanwhile isn't interrupted.
+  if (!$("#new").contains(document.activeElement)) return hello();
+  $("#new").addEventListener("focusout", function left() {
+    setTimeout(() => { // the form keeps the focus while another window is used
+      if ($("#new").contains(document.activeElement)) return;
+      $("#new").removeEventListener("focusout", left);
+      hello();
+    });
+  });
 });

@@ -27,7 +27,7 @@
         <label title="LaTeX papers and Markdown notes. The PDF is in the preview, and new while you write."><input type="radio" name="template" value="writing">Writing</label>
         <label title="An empty folder, for Rust, Python or anything else."><input type="radio" name="template" value="blank">Blank</label>
       </div>
-      <label><input id="github" type="checkbox" checked>Private GitHub repo</label>
+      <span><label><input id="github" type="checkbox" checked>Private GitHub repo</label> <button id="github-connect" type="button" class="plain" hidden>Connect GitHub…</button></span>
       <div class="actions">
         <button id="clear" type="button">Clear</button>
         <button id="keep" type="button">Keep as idea</button>
@@ -45,6 +45,7 @@
   <button id="deploy" type="button" class="go"></button>
   <button id="stop" type="button">Stop</button>
 </div>
+<p id="lost" class="message bad" role="alert" hidden>abgen doesn't answer: it has ended, or is just being started again. What you type now gets lost. This page goes on by itself when abgen is back.</p>
 <p id="problem" class="message" role="alert" hidden></p>
 <p id="note" class="message" role="status" hidden></p>
 <main>
@@ -81,7 +82,7 @@
   </section>
 </main>
 <footer id="hints"><span id="shown"></span><span>↑↓ choose</span><span>Enter open</span><span>/ search</span><span>N new</span><p id="scanned" role="status">Looking at your projects…</p><button id="notes" type="button" hidden></button><button id="again" type="button">Check again</button></footer>
-<footer id="workhints" hidden><span>Shift+Enter new line</span><span>Ctrl+C copies what is selected, Ctrl+V pastes text and pictures</span><span>Closing the browser leaves everything running</span></footer>
+<footer id="workhints" hidden><span>Shift+Enter new line</span><span>F6 leaves the terminal, or goes back</span><span>Ctrl+C copies what is selected, Ctrl+V pastes text and pictures</span><span>Closing the browser leaves everything running</span></footer>
 <div id="kinds" popover role="menu" aria-label="New tab"></div>
 <dialog id="machine" aria-labelledby="machine-title">
   <form method="dialog">

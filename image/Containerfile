@@ -1,5 +1,4 @@
-# The one image every project's container uses. Node has the same major version
-# as the PC, so that installed packages work in both places.
+# The one image every project's container uses.
 FROM docker.io/library/node:24-trixie-slim AS node
 FROM docker.io/library/golang:1.27-trixie AS go
 FROM docker.io/library/rust:1-slim-trixie AS rust
@@ -14,8 +13,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # For papers and notes. The fonts that come with LaTeX can be used by their names.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       biber latexmk lmodern pandoc poppler-utils tex-gyre texlive-bibtex-extra texlive-fonts-extra \
-      texlive-fonts-recommended texlive-lang-polish texlive-latex-extra texlive-latex-recommended \
+      texlive-fonts-recommended texlive-latex-extra texlive-latex-recommended \
       texlive-luatex texlive-science texlive-xetex \
+      texlive-lang-czechslovak texlive-lang-european texlive-lang-french texlive-lang-german \
+      texlive-lang-italian texlive-lang-polish texlive-lang-portuguese texlive-lang-spanish \
  && rm -rf /var/lib/apt/lists/*
 COPY fonts.conf /etc/fonts/conf.d/09-texlive.conf
 RUN apt-get update && apt-get install -y --no-install-recommends \

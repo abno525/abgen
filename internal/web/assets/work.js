@@ -48,12 +48,15 @@ const frame = (src, title) => el("iframe", { src, title });
 /* What is open: asked again and again. Less often while nobody looks, but the
    title still says how many agents are waiting. */
 
+let silent = 0; // how often in a row there was no answer
 async function poll() {
   clearTimeout(poll.timer);
   const before = changes;
+  let answered = false;
   try {
     const look = here && !document.hidden && document.hasFocus(); // then a note on the desktop isn't needed
     const all = await api("GET", `/api/work${look ? `?look=${encodeURIComponent(here)}` : ""}`);
+    answered = true;
     if (before === changes) { // otherwise this is from before something was opened or stopped
       const was = working(work.get(here));
       work = new Map(all.map((s) => [s.name, s]));
@@ -65,7 +68,9 @@ async function poll() {
       document.title = (n ? `(${n}) ` : "") + (here ? `${here} · abgen` : "abgen");
       dots();
     }
-  } catch { /* the list says so when the panel is gone */ }
+  } catch (err) { answered ||= !!err.status; }
+  silent = answered ? 0 : silent + 1;
+  $("#lost").hidden = silent < 2; // once is nothing: abgen may just be updated
   clearTimeout(poll.timer);
   poll.timer = setTimeout(poll, document.hidden ? 10000 : 3000);
 }
@@ -145,7 +150,12 @@ async function change(n, method, doing, failed) {
 }
 
 async function open(n) {
-  const s = await change(n, "POST", "Opening… The first time takes a few minutes, because the container's image is made then.", "It can't be opened");
+  const opening = change(n, "POST", "Opening…", "It can't be opened"), note = notes.get(n);
+  progress(() => notes.get(n) === note, "Getting the programs that projects need", "about 5 GB of the disk", (text) => {
+    note.text = text ?? "Opening…";
+    redraw();
+  });
+  const s = await opening;
   if (s) work.set(n, s);
   if (here !== n) return;
   if (s) {
@@ -155,6 +165,16 @@ async function open(n) {
   }
   drawWork();
   poll();
+}
+
+// progress says how far the image of a container is, while something waits that
+// may need one.
+async function progress(still, what, more, tell) {
+  for (let last; still(); await new Promise((ok) => setTimeout(ok, 1500))) {
+    const { step, of } = await api("GET", "/api/image").catch(() => ({}));
+    const text = of ? `${what}: step ${step} of ${of}. This happens the first time and after some updates, and takes several minutes and ${more}.` : undefined;
+    if (still() && text !== last) tell(last = text);
+  }
 }
 
 async function stop(n) {
@@ -449,6 +469,14 @@ function drawWork() {
     $("#page").replaceChildren(f);
   }
 }
+
+// In a terminal, Tab belongs to its program. F6 calls this there.
+function leave() { ($("#tabs [aria-selected='true']") ?? $("#back")).focus(); }
+addEventListener("keydown", (ev) => {
+  if (ev.key !== "F6" || !here || $("#split").hidden || $("dialog[open]")) return;
+  ev.preventDefault();
+  pick(tab);
+});
 
 $("#open").addEventListener("click", () => open(here));
 $("#back").addEventListener("click", () => go(""));

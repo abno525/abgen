@@ -163,6 +163,7 @@ $("#deploying").addEventListener("close", () => { deploying = null; });
 async function plan() {
   const d = deploying = { n: deploying.n, wait: true };
   drawPlan();
+  progress(() => deploying === d && d.wait, "Getting the program that puts projects online", "about 0.5 GB of the disk", (text) => { d.says = text; drawPlan(); });
   try {
     d.plan = await api("GET", at2("deploy", d.n, "/plan"));
   } catch (err) {
@@ -177,10 +178,10 @@ async function plan() {
 }
 
 function drawPlan() {
-  const { n, plan: p, wait, error } = deploying, title = `Deploy ${n}`;
+  const { n, plan: p, wait, says, error } = deploying, title = `Deploy ${n}`;
   const other = wait ? null : button("Change the token…", () => { $("#deploying").close(); askToken(() => openDeploy(n)); }, { className: "side" });
   if (!p) {
-    return compose("deploying", title, [wait && text("Looking at the project and at Cloudflare…", "dim")], error,
+    return compose("deploying", title, [wait && text(says ?? "Looking at the project and at Cloudflare…", "dim")], error,
       other, shut("deploying"), error && button("Look again", plan, { className: "go" }));
   }
   const go = button("Deploy", () => start({ seen: p.id }), { className: "go", disabled: !!p.warnings });
@@ -363,7 +364,9 @@ function drawPush() {
   if (!l) return compose("pushing", `Push ${n}`, [], error, shut("pushing"), button("Look again", () => openPush(n, p.all), { className: "go" }));
   const all = l.branches ?? [], title = l.start ? `Set up git for ${n}` : l.new ? `Back up ${n}` : `Push ${n}`;
   if (!l.start && !all.length) {
-    return compose("pushing", title, [text(`Everything that is committed is at GitHub, in ${l.repo}.`),
+    return compose("pushing", title, [
+      l.loose ? text(`${several(l.loose, "commit")} of this project ${l.loose === 1 ? "is" : "are"} on no branch, so ${l.loose === 1 ? "it" : "they"} can't go to GitHub, and git may delete ${l.loose === 1 ? "it" : "them"} later. To keep ${l.loose === 1 ? "it" : "them"}, run this in the project's shell: git switch -c NAME. NAME is your choice.`, "warn")
+        : text(`Everything that is committed is at GitHub, in ${l.repo}.`),
       l.dirty && text(`${several(l.dirty, "file")} with changes that aren't committed.`, "dim")], "", shut("pushing", "Close"));
   }
   const go = button(l.start ? "Commit and push" : "Push", () => startPush(p, picks.filter((x) => x.checked).map((x) => x.value)), { className: "go" });
@@ -378,6 +381,7 @@ function drawPush() {
     l.start && text(`The first commit gets ${several(l.count, "file")}:`), l.start && lines(l.files, l.count),
     l.ignore && text(`.gitignore gets these lines, so that they stay out: ${l.ignore.join(", ")}`, "dim"),
     l.dirty && text(`${several(l.dirty, "file")} with changes that aren't committed won't go along.`, "dim"),
+    l.loose && text(`${several(l.loose, "commit")} on no branch won't go along either. To keep ${l.loose === 1 ? "it" : "them"}, run this in the project's shell: git switch -c NAME`, "warn"),
     l.secrets && text("This looks secret:", "warn"), l.secrets && lines(l.secrets), ...yes,
   ], "", shut("pushing"), go);
   ready();

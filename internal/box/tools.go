@@ -19,12 +19,7 @@ import (
 	"github.com/abno525/abgen/internal/catalog"
 )
 
-// models is DeepSeek's own configuration for omp, from
-// https://github.com/deepseek-ai/awesome-deepseek-agent/blob/main/docs/oh-my-pi.md
-//
-//go:embed models.yml
-var models string
-
+// ompConfig is how omp starts in a new project. It knows DeepSeek's models itself.
 const ompConfig = `setupVersion: 3
 theme:
   dark: titanium
@@ -312,7 +307,6 @@ func (b *Boxes) prepareHome(name string) error {
 		".claude.json":          `{"hasCompletedOnboarding":true}`,
 		".claude/settings.json": string(settings),
 		".omp/agent/config.yml": ompConfig,
-		".omp/agent/models.yml": models,
 		".bashrc":               bashrc,
 		".gitconfig":            b.identity() + nobody,
 	} {

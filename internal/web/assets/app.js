@@ -211,7 +211,11 @@ function look(e) {
   soon = setTimeout(() => {
     const img = el("img", { alt: `The front page of ${e.project.domain}` });
     img.onload = () => box.replaceChildren(img);
-    img.onerror = () => { box.textContent = "No picture"; };
+    img.onerror = async () => {
+      box.textContent = "No picture";
+      const why = await api("GET", img.getAttribute("src")).catch((err) => err.message);
+      if (typeof why === "string") box.textContent = `No picture: ${why}`;
+    };
     img.src = `/pictures/${encodeURIComponent(name(e))}`;
   }, 250);
   return box;

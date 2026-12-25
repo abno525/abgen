@@ -67,7 +67,7 @@ func (p *pc) file(at, text string, mode os.FileMode) {
 	}
 }
 func (p *pc) programs() {
-	for _, n := range []string{"podman", "pasta", "gh", "ssh", "notify-send"} {
+	for _, n := range []string{"podman", "pasta", "curl", "gh", "ssh", "notify-send"} {
 		p.has(n, "echo 65536")
 	}
 	real, err := exec.LookPath("/usr/bin/git")
@@ -89,7 +89,7 @@ func (p *pc) is(part, state, next, words string) Part {
 
 func TestNothingIsThere(t *testing.T) {
 	p := newPC(t)
-	for part, next := range map[string]string{"git": "programs", "podman": "programs", "claude": "claude", "github": "programs", "cloudflare": "cloudflare", "deepseek": "omp"} {
+	for part, next := range map[string]string{"git": "programs", "podman": "programs", "claude": "programs", "github": "programs", "cloudflare": "cloudflare", "deepseek": "programs"} {
 		got := p.is(part, "todo", next, "")
 		if want := slices.Contains([]string{"git", "podman", "claude"}, part); got.Needed != want || got.Key || got.Note == "" {
 			t.Errorf("%s: %+v", part, got)
@@ -121,6 +121,15 @@ func TestGit(t *testing.T) {
 	}
 }
 
+// The name can be in a file that the usual one includes.
+func TestGitIncludes(t *testing.T) {
+	p := newPC(t)
+	p.programs()
+	p.file(filepath.Join(p.Home, "me"), "[user]\n\tname = Ann\n\temail = ann@example.org\n", 0o644)
+	p.file(filepath.Join(p.Home, ".gitconfig"), "[include]\n\tpath = ~/me\n", 0o644)
+	p.is("git", "ready", "", "Ann <ann@example.org>")
+}
+
 func TestWhoOnGitHub(t *testing.T) {
 	p := newPC(t)
 	if name, email := p.Who(ctx); name+email != "" {
@@ -137,7 +146,7 @@ func TestPodman(t *testing.T) {
 	p.programs()
 	p.is("podman", "ready", "", "container")
 	p.has("podman", "echo 1")
-	p.is("podman", "broken", "", "subuid")
+	p.is("podman", "broken", "ids", "subuid")
 	p.has("podman", "echo cannot do it >&2; exit 125")
 	p.is("podman", "broken", "", "cannot do it")
 	p.has("podman", "echo 65536")
@@ -179,6 +188,7 @@ func TestCloudflare(t *testing.T) {
 
 func TestClaude(t *testing.T) {
 	p := newPC(t)
+	p.has("curl", "")
 	program := filepath.Join(p.Home, ".local/bin/claude")
 	p.file(program, "half a download", 0o644)
 	p.is("claude", "todo", "claude", "isn't installed")
@@ -246,11 +256,11 @@ func TestDeepSeek(t *testing.T) {
 func TestPrograms(t *testing.T) {
 	p := newPC(t)
 	for release, command := range map[string]string{
-		"ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n": "sudo zypper --non-interactive install git podman passt gh openssh-clients libnotify-tools",
-		"NAME=\"Fedora Linux\"\nID=fedora\n":                      "sudo dnf install -y git podman passt gh openssh-clients libnotify",
-		"ID=ubuntu\nID_LIKE=debian\n":                             "sudo apt-get update && sudo apt-get install --yes git podman uidmap passt gh openssh-client libnotify-bin",
-		"ID=debian\n":                                             "sudo apt-get update && sudo apt-get install --yes git podman uidmap passt gh openssh-client libnotify-bin",
-		"ID=cachyos\nID_LIKE=arch\n":                              "sudo pacman -S --needed --noconfirm git podman passt github-cli openssh libnotify",
+		"ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n": "sudo zypper --non-interactive install git podman passt curl gh openssh-clients libnotify-tools",
+		"NAME=\"Fedora Linux\"\nID=fedora\n":                      "sudo dnf install -y git podman passt curl gh openssh-clients libnotify",
+		"ID=ubuntu\nID_LIKE=debian\n":                             "sudo apt-get update && sudo apt-get install --yes git podman uidmap passt curl gh openssh-client libnotify-bin",
+		"ID=debian\n":                                             "sudo apt-get update && sudo apt-get install --yes git podman uidmap passt curl gh openssh-client libnotify-bin",
+		"ID=cachyos\nID_LIKE=arch\n":                              "sudo pacman -S --needed --noconfirm git podman passt curl github-cli openssh libnotify",
 		"ID=nixos\n":                                              "",
 		"ID=opensuse-microos\nID_LIKE=\"suse opensuse\"\n":        "", // nothing can be installed into the running system
 		"ID=fedora\nVARIANT_ID=silverblue\nOSTREE_VERSION='43'\n": "",
@@ -258,7 +268,7 @@ func TestPrograms(t *testing.T) {
 	} {
 		p.system(release)
 		got := p.Plan("programs")
-		if got.Command != command || len(got.Names) != 6 {
+		if got.Command != command || len(got.Names) != 7 {
 			t.Errorf("%q: %+v", release, got)
 		}
 		if command == "" {
@@ -305,7 +315,7 @@ func TestInstallPrograms(t *testing.T) {
 	if j := p.wait(); !strings.Contains(j.Error, "password") {
 		t.Errorf("%+v", j)
 	}
-	p.has("pkexec", `[ "$1 $2" = "sh -c" ] || exit 9; echo "as root: $3"; for i in git podman pasta gh ssh notify-send; do printf '#!/bin/sh\n' >`+p.bin+`/$i; chmod +x `+p.bin+`/$i; done`)
+	p.has("pkexec", `[ "$1 $2" = "sh -c" ] || exit 9; echo "as root: $3"; for i in git podman pasta curl gh ssh notify-send; do printf '#!/bin/sh\n' >`+p.bin+`/$i; chmod +x `+p.bin+`/$i; done`)
 	if err := p.Install("programs"); err != nil {
 		t.Fatal(err)
 	}
@@ -321,6 +331,54 @@ func TestInstallPrograms(t *testing.T) {
 	p.Install("programs")
 	if j := p.wait(); !strings.Contains(j.Error, "missing: Git") {
 		t.Errorf("%+v", j)
+	}
+}
+
+func TestCurlFirst(t *testing.T) {
+	p := newPC(t)
+	p.is("claude", "todo", "programs", "curl")
+	p.is("deepseek", "todo", "programs", "curl")
+	p.has("curl", "")
+	p.is("claude", "todo", "claude", "")
+	p.is("deepseek", "todo", "omp", "")
+}
+
+func TestIDs(t *testing.T) {
+	p := newPC(t)
+	p.programs()
+	p.has("podman", `[ "$1 $2" = "system migrate" ] && : >`+p.bin+`/migrated; [ -e `+p.bin+`/migrated ] && echo 2 || echo 1`)
+	p.etc = t.TempDir()
+	me := p.name()
+	is := func(from, to string) {
+		t.Helper()
+		want := "sudo usermod --add-subuids " + from + "-" + to + " --add-subgids " + from + "-" + to + " '" + me + "' && podman system migrate"
+		if got := p.Plan("ids"); got.Command != want {
+			t.Errorf("%+v, want %s", got, want)
+		}
+	}
+	is("100000", "165535")
+	p.file(filepath.Join(p.etc, "subuid"), "bob:100000:65536\n\nodd\n", 0o644)
+	p.file(filepath.Join(p.etc, "subgid"), "bob:200000:65536\n", 0o644)
+	is("265536", "331071") // nobody else's
+
+	p.has("pkexec", "echo as root: $*; exit 126")
+	p.Install("ids")
+	if j := p.wait(); !strings.Contains(j.Error, "password was closed") {
+		t.Errorf("%+v", j)
+	}
+	p.has("pkexec", "echo as root: $*")
+	if err := p.Install("ids"); err != nil {
+		t.Fatal(err)
+	}
+	if j := p.wait(); j.Error != "" || !strings.Contains(j.Output, "as root: usermod --add-subuids 265536-331071 --add-subgids 265536-331071 "+me) {
+		t.Errorf("%+v", j)
+	}
+	p.is("podman", "ready", "", "")
+	os.Remove(filepath.Join(p.bin, "migrated"))
+	p.has("podman", "echo 1")
+	p.Install("ids")
+	if j := p.wait(); !strings.Contains(j.Error, "subuid") {
+		t.Errorf("it didn't help: %+v", j)
 	}
 }
 

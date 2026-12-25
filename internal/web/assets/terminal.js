@@ -35,7 +35,8 @@ function connect() {
     if (q.has("machine")) term.write(`\x1b[2mConnecting to ${q.get("machine")}…\x1b[0m\r\n`); // it may be off, or far away
   };
   s.onmessage = (ev) => {
-    if (typeof ev.data !== "string") { tries = 0; return term.write(new Uint8Array(ev.data)); }
+    if (tries) { tries = 0; said.hidden = true; }
+    if (typeof ev.data !== "string") return term.write(new Uint8Array(ev.data));
     ended = true;
     parent.poll?.(); // the tab may be closed
     note(`${JSON.parse(ev.data).end}\nPress Enter to try again.`);
@@ -43,7 +44,9 @@ function connect() {
   s.onclose = () => {
     if (ws !== s) return;
     ws = null;
-    if (!ended) timer = setTimeout(connect, Math.min(15, 2 ** tries++) * 1000);
+    if (ended) return;
+    timer = setTimeout(connect, Math.min(15, 2 ** tries++) * 1000);
+    if (tries > 1) say("Not connected. What you type gets lost.", true);
   };
 }
 
@@ -58,11 +61,11 @@ term.onResize(({ cols, rows }) => send(JSON.stringify({ cols, rows })));
 
 let held = ""; // what is selected in the tab's program. It shows that by itself.
 const said = document.getElementById("said");
-function say(text) {
+function say(text, stays) {
   said.textContent = text;
   said.hidden = false;
   clearTimeout(say.timer);
-  say.timer = setTimeout(() => { said.hidden = true; }, 1800);
+  if (!stays) say.timer = setTimeout(() => { said.hidden = true; }, 1800);
 }
 const copy = (text, otherwise) => navigator.clipboard.writeText(text).then(() => say("Copied"), () => say(otherwise));
 
@@ -70,6 +73,11 @@ host.addEventListener("mousedown", () => { held = ""; }, true);
 term.attachCustomKeyEventHandler((ev) => {
   const down = ev.type === "keydown", key = ev.ctrlKey && !ev.altKey && !ev.metaKey ? ev.key.toLowerCase() : "";
   if (key === "v") return false; // the browser pastes
+  if (ev.key === "F6" && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && parent.leave) {
+    ev.preventDefault();
+    if (down) parent.leave();
+    return false;
+  }
   if (key === "c") {
     const text = term.getSelection() || held;
     if (!text && !ev.shiftKey) return true; // it stops the program, as usual

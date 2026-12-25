@@ -567,7 +567,7 @@ func (p *Pusher) asSeen(ctx context.Context, r *gitsafe.Repo, tree string, l Loo
 // in at GitHub as gh does.
 func (p *Pusher) command(ctx context.Context, r *gitsafe.Repo, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.quotePath=false",
-		"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential"}, args...)...)
+		"-c", "credential.https://github.com.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential"}, args...)...)
 	cmd.Dir, cmd.WaitDelay = r.Dir, time.Second
 	cmd.Env = append(append(environ(), r.Env()...), "GIT_ALLOW_PROTOCOL="+cmp.Or(p.allow, "https:ssh"), "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	return cmd

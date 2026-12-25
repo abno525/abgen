@@ -193,7 +193,7 @@ func (p *panel) Change(ctx context.Context, projects, domain string) error {
 		return fmt.Errorf("there is a mistake in your settings, so nothing was changed. Correct it first: %w", err)
 	}
 	s := p.set
-	if projects != settings.Short(p.set.Projects, p.home) {
+	if first || projects != settings.Short(p.set.Projects, p.home) { // -root takes any folder, the file doesn't
 		if s.Projects, err = settings.Folder(projects, p.home); err != nil {
 			return err
 		}

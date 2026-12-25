@@ -77,9 +77,11 @@ func (r *Repo) Close() {
 	}
 }
 
-// Env makes git use the copy, and nothing else, for the project's files.
+// Env makes git use the copy, and nothing else, for the project's files. It
+// doesn't tidy up there: that would go on in the background after git has ended.
 func (r *Repo) Env() []string {
-	return []string{"GIT_DIR=" + r.at, "GIT_WORK_TREE=" + r.Dir, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1"}
+	return []string{"GIT_DIR=" + r.at, "GIT_WORK_TREE=" + r.Dir, "GIT_NO_REPLACE_OBJECTS=1", "GIT_NO_LAZY_FETCH=1",
+		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=maintenance.auto", "GIT_CONFIG_VALUE_0=false", "GIT_CONFIG_KEY_1=gc.auto", "GIT_CONFIG_VALUE_1=0"}
 }
 
 func (r *Repo) init() error {

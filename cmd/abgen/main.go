@@ -66,6 +66,9 @@ func run(args []string) error {
 		look := func() { notify.Browser(p.address(), "") }
 		if cmd == "" && p.answers() {
 			fmt.Println("abgen runs already:", p.address())
+			if service.Differs(home) {
+				fmt.Println("This file is another version than the installed one. To install this one: " + os.Args[0] + " install")
+			}
 			look()
 			return nil
 		}

@@ -36,13 +36,15 @@ It protects against an agent's mistakes, not against hostile code.
   relabelling your projects.
 - **Settings are filtered.** Your theme, model, skills and plugins come along.
   `env`, hooks, permissions and MCP servers don't: they can hold keys, or start
-  programs.
+  programs. Plugins that need an MCP server stay outside too, and so do
+  Hindsight's skills, which need its server.
 - **Claude still asks for permission.** Only its own sandbox for commands is off,
   because the container does that job.
 - **The list of projects is read-only inside,** and isn't kept in the projects:
   some repos are public, and an agent could change a file that is kept there.
 - **One image for all** (Debian 13) has Node, Go, Rust, Python, LaTeX and tmux.
-  That makes it large, about 4.5 GB, and simple.
+  That makes it large, about 5 GB, and simple. LaTeX has the languages of Europe
+  that use Latin letters.
 - **Memory** is limited only where the system lets a normal user do that.
   Elsewhere, containers are the first to be ended when memory runs out.
 - After the PC changes to another network connection, open projects have to be
@@ -80,7 +82,8 @@ It protects against an agent's mistakes, not against hostile code.
   asks for one nor takes one.
 - **`ANTHROPIC_API_KEY` is never set.** It would win over the subscription, and
   cost money.
-- **omp** gets a list of models with only DeepSeek in it.
+- **omp** knows DeepSeek's models itself, and offers no others: DeepSeek's is the
+  only key that it gets.
 - **Keys** come in on standard input when an agent starts, so that
   `podman inspect` and the list of processes don't show them. They go to
   `/opt/abgen/claude` and `/opt/abgen/omp` only, not to a program of that name in
@@ -164,6 +167,8 @@ It protects against an agent's mistakes, not against hostile code.
   an agent in there mustn't change what runs at the next login.
 - **Open projects go on** when the panel ends or is updated: systemd stops only
   the panel's own process (`KillMode=process`).
+- **Some desktops don't tell systemd that they are there,** such as Xfce and i3.
+  For those, a file in `~/.config/autostart` starts the service.
 
 ## Deleting
 
@@ -172,6 +177,8 @@ It protects against an agent's mistakes, not against hostile code.
 - **Keys for other machines are taken back first.** If a machine can't be
   reached, nothing is deleted, because nothing would say afterwards where the key
   still works.
+- **A project on another disk** goes to the trash of that disk, as the desktops'
+  own rules say. Whether that works is checked before anything else is done.
 
 ## Settings
 
@@ -185,3 +192,9 @@ It protects against an agent's mistakes, not against hostile code.
   one: every folder in it is shown as a project, and may be opened to an agent.
 - **A changed setting counts at once.** Only another folder needs new parts for
   the open projects, so it can't change while one is open or being deployed.
+- **Each folder of projects has its own list,** conversations and downloads,
+  because two folders can have projects of the same name. `places.json` says where
+  they are. When a folder is gone and the new one has a project of it, it was
+  moved, and keeps them.
+- **`settings.toml` belongs to the owner.** The page changes only what was changed
+  on it, and nothing if there is a mistake in the file.

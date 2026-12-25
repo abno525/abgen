@@ -134,7 +134,7 @@ func (b *Boxes) apart(ctx context.Context, name, what string, stdin []byte, errs
 		return "", err
 	}
 	b.shared.Lock()
-	err := build(ctx, image.Deploy)
+	err := b.build(ctx, image.Deploy)
 	b.shared.Unlock()
 	if err != nil {
 		return "", err

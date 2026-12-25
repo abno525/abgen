@@ -2,12 +2,13 @@
 "use strict";
 
 const idea = $("#idea"), nameIn = $("#new-name"), NAME = /[^a-z0-9-]+/g;
+let noGitHub = false; // it isn't connected
 let from = "", filled = "", named = false, busy = false, asks = 0, timer = 0;
 
 const FIELDS = [...$("#templates").querySelectorAll("input"), $("#github")];
 const template = () => $("#templates input:checked");
 const own = () => nameIn.value.replace(/^-+|-+$/g, ""); // a dash at the end: there is more to come
-const order = () => ({ name: named ? own() : "", idea: idea.value, template: template().value, from, github: $("#github").checked });
+const order = () => ({ name: named ? own() : "", idea: idea.value, template: template().value, from, github: $("#github").checked && !noGitHub });
 const say = (text, bad) => { $("#free").textContent = text; $("#free").className = bad ? "bad" : ""; };
 
 // More than the first line shows only while the form is in use. While a project
@@ -18,10 +19,25 @@ function show() {
   $("#about").textContent = template().parentElement.title;
   $("#keep").disabled = busy || !idea.value.trim();
   for (const x of [$("#create"), nameIn, ...FIELDS]) x.disabled = busy;
+  $("#github").disabled ||= noGitHub;
+  $("#github-connect").hidden = !noGitHub;
   idea.readOnly = busy;
   $("#clear").hidden = busy || !content;
   $("#create").textContent = busy ? "Creating…" : "Create";
 }
+
+// gitHub: whether repos can be made there. Otherwise the box is of no use, and
+// what the owner had chosen comes back with the connection.
+let wished = true;
+function gitHub(ready) {
+  if (noGitHub === !ready) return;
+  noGitHub = !ready;
+  if (noGitHub) wished = $("#github").checked;
+  $("#github").checked = ready && wished;
+  show();
+  if (!$("#how").hidden) typed();
+}
+$("#github-connect").addEventListener("click", () => openSettings(false));
 
 // check asks for a name that is free, or whether the owner's is.
 async function check() {

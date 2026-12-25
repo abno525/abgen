@@ -40,6 +40,7 @@ type Setup struct {
 	DeepSeek string // its API, if it isn't DeepSeek's own: for tests
 
 	release string // which Linux this is, if it isn't in the usual file: for tests
+	etc     string // in place of /etc: for tests
 	mu      sync.Mutex
 	job     *job
 	login   *login
@@ -49,7 +50,7 @@ type Setup struct {
 type Part struct {
 	State  string `json:"state"` // "ready", "todo" or "broken"
 	Note   string `json:"note"`
-	Next   string `json:"next,omitempty"`   // what the owner can do: "programs", "claude" or "omp" to install, "identity", "github", "cloudflare" or "key"
+	Next   string `json:"next,omitempty"`   // what the owner can do: "programs", "claude" or "omp" to install, "ids" for containers, "identity", "github", "cloudflare" or "key"
 	Needed bool   `json:"needed,omitempty"` // no project can be worked on as it is
 	Key    bool   `json:"key,omitempty"`    // there is a key, which can be removed
 }
@@ -94,7 +95,7 @@ func (s *Setup) podman(ctx context.Context) Part {
 	if err != nil {
 		p.Note = "It doesn't work: " + err.Error()
 	} else if n, err := strconv.Atoi(ids); err == nil && n < 2 {
-		p.Note = "Your user can't run containers yet: it has no entry in /etc/subuid and /etc/subgid."
+		p.Note, p.Next = "Your user can't run containers yet: it has no entry in /etc/subuid and /etc/subgid.", "ids"
 	} else if _, err := s.run(ctx, "pasta", "--host-lo-to-ns-lo", "--map-guest-addr", "none", "--version"); err != nil {
 		p.Note = "Its network program, passt, is too old here. Debian has a newer one since 13, and Ubuntu since 26.04."
 	} else {
@@ -104,7 +105,9 @@ func (s *Setup) podman(ctx context.Context) Part {
 }
 
 func (s *Setup) claude(context.Context) Part {
-	if !program(s.own("claude")) {
+	if !program(s.own("claude")) && !there("curl") {
+		return Part{State: "todo", Note: "The agent that works on your projects isn't installed. Its installer needs curl, which is missing, too.", Next: "programs", Needed: true}
+	} else if !program(s.own("claude")) {
 		return Part{State: "todo", Note: "The agent that works on your projects isn't installed.", Next: "claude", Needed: true}
 	}
 	if keys.Read(s.key("claude")) != "" { // the owner made it, and put it there
@@ -145,7 +148,9 @@ func (s *Setup) cloudflare(ctx context.Context) Part {
 }
 
 func (s *Setup) deepseek(ctx context.Context) Part {
-	if !program(s.own("omp")) {
+	if !program(s.own("omp")) && !there("curl") {
+		return Part{State: "todo", Note: "A second agent, omp, works with it. Its installer needs curl, which isn't installed.", Next: "programs"}
+	} else if !program(s.own("omp")) {
 		return Part{State: "todo", Note: "A second agent, omp, works with it. That isn't installed.", Next: "omp"}
 	}
 	key := keys.Read(s.key("deepseek"))

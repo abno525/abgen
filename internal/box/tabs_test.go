@@ -235,7 +235,7 @@ func TestPaste(t *testing.T) {
 
 func TestModels(t *testing.T) {
 	t.Parallel()
-	if strings.Contains(models, "v4-flash") || !strings.Contains(models, "id: deepseek-flash\n") || !strings.Contains(ompConfig, "default: deepseek/deepseek-flash:high") {
+	if !strings.Contains(ompConfig, "default: deepseek/deepseek-flash:high") {
 		t.Error("DeepSeek has retired the name deepseek-v4-flash")
 	}
 }

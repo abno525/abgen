@@ -213,6 +213,26 @@ func TestKeepsTheRest(t *testing.T) {
 	}
 }
 
+// With -root, the panel can show a folder that the file can't have. abgen
+// wouldn't start with that any more.
+func TestOddRoot(t *testing.T) {
+	p := newPanel(t)
+	s := p.set
+	s.Projects = p.home + "/.hidden"
+	p.mu.Lock()
+	err := p.build(s)
+	p.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, got := p.ask("PUT", "/api/settings", `{"projects":"~/.hidden","domain":""}`); code != 409 || !strings.Contains(got, "hidden") {
+		t.Errorf("%d %s", code, got)
+	}
+	if _, first, err := settings.Read(p.file(), p.home); !first || err != nil {
+		t.Errorf("it was saved: %v", err)
+	}
+}
+
 func write(t *testing.T, file, text string) {
 	t.Helper()
 	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o600)); err != nil {

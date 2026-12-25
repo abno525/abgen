@@ -32,6 +32,7 @@ type fakeBoxes struct {
 	pasted []byte
 	notes  fakeNotes
 	stays  error // why nothing may be removed
+	making box.Making
 }
 
 type fakeNotes struct {
@@ -43,6 +44,16 @@ type fakeNotes struct {
 func (f *fakeNotes) Looks(project string) { f.seen = project }
 func (f *fakeNotes) On() bool             { return !f.quiet }
 func (f *fakeNotes) Turn(on bool) error   { f.quiet = !on; return f.err }
+
+func (f *fakeBoxes) Making() box.Making { return f.making }
+
+func TestMaking(t *testing.T) {
+	t.Parallel()
+	h, _ := setupWork(t, &fakeBoxes{making: box.Making{Step: 3, Of: 20}})
+	if w := press(h, "GET", "/api/image"); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"step":3,"of":20}` {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
 
 func TestNotes(t *testing.T) {
 	t.Parallel()

@@ -21,8 +21,20 @@ It opens the panel in your browser. The first page shows what is missing on this
 PC, and gets it for you. abgen ends with Ctrl+C. To have it always there, tick
 "Start abgen when I log in" in "Settings": that puts a copy into `~/.local/bin`.
 
-From this folder, `go run ./cmd/abgen install` does the same and starts it at
-once. Run it again after a change to abgen. Open projects go on.
+**The first project takes a while to open.** abgen makes a container image then,
+with Node, Go, Rust, Python and LaTeX in it. That takes several minutes, and about
+5 GB of your disk. The first time you put something online needs another 0.5 GB.
+Later, a project opens in a few seconds.
+
+**To update abgen,** download the new file and install it. Open projects go on:
+
+```
+chmod +x abgen-linux-x86_64
+./abgen-linux-x86_64 install
+```
+
+From this folder, `go run ./cmd/abgen install` does the same with your own
+changes.
 
 | | |
 |---|---|
@@ -55,9 +67,9 @@ and abgen reads the others when it starts:
 
 | | |
 |---|---|
-| `projects` | The folder with your projects. Without it: `~/Projects` |
+| `projects` | The folder with your projects. Without it: `~/Projects`. Each folder has a list of its own, and keeps it when you rename the folder |
 | `domain` | New sites get an address below it, such as `name.example.org`. Without it, they get a free one at `workers.dev` |
-| `catalog` | The folder with the list. Without it: `~/.local/share/abgen/catalog` |
+| `catalog` | The folder with the list, if you want it somewhere else than in `~/.local/share/abgen` |
 | `links` | Only if the page at your domain shows links from a KV namespace at Cloudflare: its ID. The key `links` in it has a list like `[{"title": "…", "url": "…"}]`, and abgen can add projects to it |
 
 ## What the dots mean
@@ -77,7 +89,8 @@ bottom of the list switches that off.
 
 "Delete" is beside "Edit". It asks first, and then moves the project's folder,
 its conversations and its entry in the list to your desktop's trash. To undo it,
-restore all three from there. What is on GitHub or online stays.
+restore all three from there. What was downloaded for it is deleted. What is on
+GitHub or online stays.
 
 ## Where things are
 
@@ -85,7 +98,7 @@ restore all three from there. What is on GitHub or online stays.
 |---|---|
 | `~/.config/abgen/` | `settings.toml`, and your keys: `deepseek-key`, `cloudflare-token` |
 | `~/.config/abgen/claude-token` | Only if you put it there: a token that you made with `claude setup-token`. Then no project asks for Claude's login |
-| `~/.local/share/abgen/` | What the containers use and keep, such as conversations and Claude's logins |
+| `~/.local/share/abgen/` | What the containers use and keep, such as conversations, Claude's logins and downloads. For a second folder with projects, it's in `folders/2` there |
 | `~/.local/share/abgen/catalog/` | One small file for each project: what it's for, state, address, port |
 
 ## Work on it

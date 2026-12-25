@@ -360,7 +360,8 @@ func (m *Maker) Create(ctx context.Context, o Order) (p catalog.Project, note st
 	for _, args := range [][]string{
 		{"init", "--quiet", "--initial-branch=main"},
 		{"add", "--all"},
-		{"commit", "--quiet", "--message", fmt.Sprintf("Start %s from the %s template", o.Name, t.Name)},
+		// Without tidying up in the background: the folder is moved right after.
+		{"-c", "maintenance.auto=false", "-c", "gc.auto=0", "commit", "--quiet", "--message", fmt.Sprintf("Start %s from the %s template", o.Name, t.Name)},
 	} {
 		if _, err := run(short, tmp, "git", args...); err != nil {
 			return p, "", fmt.Errorf("the first commit failed: %w", err)

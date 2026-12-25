@@ -32,6 +32,18 @@ RestartSec=3
 WantedBy=graphical-session.target
 `
 
+// Some desktops, such as Xfce and i3, don't tell systemd when they are there.
+// They, or a program for that, start what is in this folder.
+const entry = `[Desktop Entry]
+Type=Application
+Name=abgen
+Comment=The panel for your projects
+Exec=sh -c "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY; systemctl --user start abgen.service"
+NoDisplay=true
+`
+
+func autostart(home string) string { return filepath.Join(home, ".config/autostart/abgen.desktop") }
+
 func files(home string) (program, service string) {
 	return filepath.Join(home, ".local/bin/abgen"), filepath.Join(home, ".config/systemd/user", name)
 }
@@ -66,7 +78,20 @@ func enable(home string) error {
 	if err := systemctl("daemon-reload"); err != nil {
 		return err
 	}
+	if systemctl("is-active", "graphical-session.target") != nil {
+		if err := put(autostart(home), []byte(entry), 0o644); err != nil {
+			return err
+		}
+	}
 	return systemctl("enable", name)
+}
+
+// Differs: another version of this program is installed than the one that runs here.
+func Differs(home string) bool {
+	program, _ := files(home)
+	its, err := os.ReadFile(program)
+	mine, err2 := os.ReadFile("/proc/self/exe")
+	return err == nil && err2 == nil && !bytes.Equal(its, mine)
 }
 
 // Login is the switch for starting at login. It leaves the panel that runs alone.
@@ -77,6 +102,9 @@ func (l Login) On() bool { return systemctl("is-enabled", name) == nil }
 func (l Login) Turn(on bool) error {
 	if on {
 		return enable(l.Home)
+	}
+	if err := os.Remove(autostart(l.Home)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return systemctl("disable", name)
 }
@@ -92,8 +120,10 @@ func Uninstall(home string) error {
 	if err := systemctl("disable", "--now", name); err != nil {
 		return err
 	}
-	if err := errors.Join(os.Remove(service), os.Remove(program)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	for _, f := range []string{autostart(home), service, program} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	return systemctl("daemon-reload")
 }
