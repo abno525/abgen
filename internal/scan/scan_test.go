@@ -3,11 +3,13 @@ package scan
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -166,6 +168,20 @@ func TestNoConnectionIsNotSitesDown(t *testing.T) {
 			}
 		}
 		return n
+	}
+	for what, err := range map[string]error{"no network": &net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}, "no DNS": &net.DNSError{Err: "server misbehaving", IsTemporary: true}} {
+		c := &http.Client{Transport: answer(func(string) (int, error) { return 0, err })}
+		r := All(context.Background(), t.TempDir(), projects[:1], c)
+		if down(r) != 0 || r.Entries[0].State.Site != nil || r.Note == "" {
+			t.Errorf("%s with a single site: %+v", what, r)
+		}
+		if e := One(context.Background(), t.TempDir(), projects[0], c); e.State.Site != nil {
+			t.Errorf("%s: %+v", what, e)
+		}
+	}
+	gone := &http.Client{Transport: answer(func(string) (int, error) { return 0, &net.DNSError{Err: "no such host", IsNotFound: true} })}
+	if r := All(context.Background(), t.TempDir(), projects[:1], gone); down(r) != 1 || r.Note != "" {
+		t.Errorf("a single site that is gone: %+v", r)
 	}
 	lost := errors.New("no network")
 	r := All(context.Background(), t.TempDir(), projects, &http.Client{Transport: answer(func(string) (int, error) { return 0, lost })})

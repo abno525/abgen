@@ -51,6 +51,7 @@ type Parts struct {
 	Owner    Owner
 	Start    Switch                  // abgen starts when the owner logs in
 	Away     func(path string) error // moves something to the desktop's trash
+	Room     func(name string) error // whether a project's folder can go there
 	Front    string                  // the owner's front page, which has links to projects, if there is one
 	Port     int
 }

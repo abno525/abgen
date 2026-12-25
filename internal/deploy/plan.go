@@ -72,7 +72,8 @@ type Plan struct {
 
 	recipe   recipe
 	settings box.Settings
-	fresh    bool // its first address leads nowhere yet
+	fresh    bool   // its first address leads nowhere yet
+	domain   string // that the list has
 }
 
 const (
@@ -119,7 +120,7 @@ func (d *Deployer) Plan(ctx context.Context, name string) (Plan, error) {
 		return p, err
 	}
 	s := p.settings
-	p.Worker, p.Dirty = s.Name, git.Dirty
+	p.Worker, p.Dirty, p.domain = s.Name, git.Dirty, own.Domain
 	p.Addresses = append(slices.Clone(s.Hosts), s.Routes...)
 	if s.Dev {
 		below, err := d.Cloud.Subdomain(ctx)

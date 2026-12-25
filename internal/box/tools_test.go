@@ -119,6 +119,34 @@ func read(t *testing.T, elem ...string) string {
 	return string(b)
 }
 
+// The owner may tell git their name after the first project was opened, and in a
+// file that the usual one includes.
+func TestIdentity(t *testing.T) {
+	t.Parallel()
+	b := pc(t)
+	dir := filepath.Join(b.Data, "homes/zeta")
+	is := func(what, want string) {
+		t.Helper()
+		if err := b.prepareHome("zeta"); err != nil {
+			t.Fatal(err)
+		}
+		if s := read(t, dir, ".gitconfig"); s != want {
+			t.Errorf("%s: %q", what, s)
+		}
+	}
+	const main = "[init]\n\tdefaultBranch = main\n"
+	put(t, b.Home, map[string]string{".gitconfig": "[core]\n\tpager = less\n"})
+	is("nobody", main)
+	put(t, dir, map[string]string{".gitconfig": "[user]\n\tname = \"\"\n\temail = \"\"\n" + main}) // by an earlier version
+	put(t, b.Home, map[string]string{".gitconfig": "[include]\n\tpath = ~/me\n", "me": "[user]\n\tname = Ann Łu\n\temail = ann@example.com\n"})
+	ann := "[user]\n\tname = \"Ann Łu\"\n\temail = \"ann@example.com\"\n" + main
+	is("Ann", ann)
+	put(t, dir, map[string]string{".gitconfig": main})
+	is("Ann, later", ann)
+	put(t, dir, map[string]string{".gitconfig": main + "[pull]\n\trebase = true\n"})
+	is("changed inside", main+"[pull]\n\trebase = true\n")
+}
+
 func TestTools(t *testing.T) {
 	t.Parallel()
 	b := pc(t)

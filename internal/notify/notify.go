@@ -45,6 +45,7 @@ type tab struct {
 	last   string             // what the agent did the last time
 	told   string             // what the owner knows
 	remove context.CancelFunc // the note about that
+	gone   bool               // the last time
 }
 
 // Run looks again and again until ctx is done, and takes all notes away then:
@@ -89,21 +90,20 @@ func (w *Watcher) step(ctx context.Context) {
 	all := w.Agents()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	first := w.tabs == nil // what is so already is no news
-	if first {
+	if w.tabs == nil {
 		w.tabs = map[string]*tab{}
 	}
+	there := map[string]bool{}
 	for _, s := range all {
 		for _, t := range s.Tabs {
 			key := s.Name + "/" + t.ID
+			there[key] = true
 			k := w.tabs[key]
-			if k == nil {
-				k = &tab{}
-				if first {
-					k.last, k.told = t.Agent, t.Agent
-				}
-				w.tabs[key] = k
+			if k == nil { // what is so already is no news
+				w.tabs[key] = &tab{last: t.Agent, told: t.Agent}
+				continue
 			}
+			k.gone = false
 			// Only what is still so the second time: an agent can go on by itself.
 			still := k.last == t.Agent
 			k.last = t.Agent
@@ -134,6 +134,18 @@ func (w *Watcher) step(ctx context.Context) {
 				}
 			})
 		}
+	}
+	for key, k := range w.tabs {
+		if there[key] {
+			continue
+		} else if !k.gone { // or it couldn't be seen for a moment
+			k.gone = true
+			continue
+		}
+		if k.remove != nil {
+			k.remove()
+		}
+		delete(w.tabs, key)
 	}
 }
 
@@ -180,9 +192,12 @@ func Desktop(ctx context.Context, n Note) (token string, clicked bool) {
 	return strings.TrimSpace(string(b[:k])), true
 }
 
-// Browser opens a page in the owner's browser.
+// Browser opens a page in the owner's browser. It doesn't wait: some browsers
+// run on from here until they are closed.
 func Browser(url, token string) {
 	cmd := exec.Command("xdg-open", url)
 	cmd.Env = append(os.Environ(), "XDG_ACTIVATION_TOKEN="+token)
-	cmd.Run()
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	}
 }

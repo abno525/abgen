@@ -358,6 +358,29 @@ func TestDeployWhatWasSeen(t *testing.T) {
 	}
 }
 
+// The list has an address from when the project was made, but it goes online at
+// another one.
+func TestLostAddress(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ there, want string }{{"", "shop.owner.workers.dev"}, {"planned.example.org", "planned.example.org"}} {
+		b := setup(t)
+		b.boxes.settings = box.Settings{Name: "shop", Dev: true}
+		b.Store.Edit("shop", func(p *catalog.Project) error { p.Domain = "planned.example.org"; return nil })
+		look := b.Lookup
+		b.Lookup = func(ctx context.Context, host string) ([]string, error) {
+			if host == "planned.example.org" && c.there == "" {
+				return nil, &net.DNSError{IsNotFound: true}
+			} else if host == c.there {
+				return []string{"192.0.2.1"}, nil // set up at Cloudflare by hand
+			}
+			return look(ctx, host)
+		}
+		if j := b.deploy(t, nil); !j.Online || b.shop().Domain != c.want {
+			t.Errorf("%q: %+v, the list has %s", c.there, j, b.shop().Domain)
+		}
+	}
+}
+
 // A folder that isn't in the catalog yet gets there by going online.
 func TestDeployNewFolder(t *testing.T) {
 	t.Parallel()

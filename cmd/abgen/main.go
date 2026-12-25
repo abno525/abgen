@@ -96,7 +96,11 @@ func run(args []string) error {
 	case "uninstall":
 		return service.Uninstall(home)
 	case "list":
-		store, err := catalog.Open(p.catalog(s))
+		own, err := p.place(s.Projects, false)
+		if err != nil {
+			return err
+		}
+		store, err := catalog.Open(p.catalog(s, own))
 		if err != nil {
 			return err
 		}

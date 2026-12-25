@@ -32,6 +32,10 @@ func (v *server) remove(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "it is being deployed right now. Wait until that has ended")
 		return
 	}
+	if err := v.Room(name); err != nil {
+		fail(w, http.StatusConflict, "Nothing was deleted: "+err.Error())
+		return
+	}
 	ctx := context.WithoutCancel(r.Context()) // a closed tab must not cut it short
 	access, err := v.Machines.Access()
 	if err != nil {

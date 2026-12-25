@@ -314,9 +314,13 @@ func (b *Boxes) prepareHome(name string) error {
 		".omp/agent/config.yml": ompConfig,
 		".omp/agent/models.yml": models,
 		".bashrc":               bashrc,
-		".gitconfig": fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n[init]\n\tdefaultBranch = main\n",
-			strconv.Quote(b.git("user.name")), strconv.Quote(b.git("user.email"))),
+		".gitconfig":            b.identity() + nobody,
 	} {
+		if file == ".gitconfig" && s != nobody { // it was made before the PC's git knew the owner
+			if was, err := root.ReadFile(file); err == nil && (string(was) == nobody || string(was) == empty) {
+				root.Remove(file)
+			}
+		}
 		f, err := root.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, fs.ErrExist) {
 			continue
@@ -334,9 +338,26 @@ func (b *Boxes) prepareHome(name string) error {
 	return nil
 }
 
-// git reads one of the owner's git settings.
+// What a project's git knows without a name. empty is from earlier versions.
+const (
+	nobody = "[init]\n\tdefaultBranch = main\n"
+	empty  = "[user]\n\tname = \"\"\n\temail = \"\"\n" + nobody
+)
+
+// identity is the owner's name and email for git. With empty ones, git would
+// refuse every commit instead of saying what is missing.
+func (b *Boxes) identity() string {
+	name, email := b.git("user.name"), b.git("user.email")
+	if name == "" || email == "" {
+		return ""
+	}
+	return fmt.Sprintf("[user]\n\tname = %s\n\temail = %s\n", strconv.Quote(name), strconv.Quote(email))
+}
+
+// git reads one of the owner's git settings, which can be in a file that the
+// usual one includes.
 func (b *Boxes) git(key string) string {
-	cmd := exec.Command("git", "config", "--global", "--get", key)
+	cmd := exec.Command("git", "config", "--global", "--includes", "--get", key)
 	cmd.Env = []string{"HOME=" + b.Home, "PATH=" + os.Getenv("PATH")}
 	out, _ := cmd.Output()
 	return strings.TrimSpace(string(out))

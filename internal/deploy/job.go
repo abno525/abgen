@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -299,11 +300,17 @@ func (d *Deployer) run(ctx context.Context, name string, o Order, j *job) error 
 			s2.Address = "https://" + s2.Host + "/"
 		}
 	})
-	note := ""
+	note, lost := "", ""
+	var dns *net.DNSError
+	if p.domain != "" {
+		if _, err := d.Lookup(ctx, p.domain); errors.As(err, &dns) && dns.IsNotFound {
+			lost = p.domain
+		}
+	}
 	if scan.Head(ctx, dir) != commit {
 		note = "Something new was committed during the upload. A part of that may be online, too."
 	}
-	if _, err := d.Store.Edit(name, func(c *catalog.Project) error { live(c, s, j.seen().Host); return nil }); err != nil {
+	if _, err := d.Store.Edit(name, func(c *catalog.Project) error { live(c, s, j.seen().Host, lost); return nil }); err != nil {
 		note = strings.TrimSpace(note + " The list doesn't know it yet: " + err.Error())
 	}
 	if j.seen().Host != "" {
@@ -326,15 +333,17 @@ func (j *job) fix(ctx context.Context) error {
 	return nil
 }
 
-// live writes down that a project is online, and where.
-func live(p *catalog.Project, s box.Settings, host string) {
+// live writes down that a project is online, and where. An address that the
+// settings don't know stays, because it may be set up at Cloudflare, unless it is
+// lost: it leads nowhere.
+func live(p *catalog.Project, s box.Settings, host, lost string) {
 	p.Status, p.Worker, p.Kind = "live", "", cmp.Or(p.Kind, "site")
 	if s.Name != strings.ToLower(p.Name) {
 		p.Worker = s.Name
 	}
 	if len(s.Hosts) > 0 && !slices.Contains(s.Hosts, p.Domain) {
 		p.Domain = s.Hosts[0]
-	} else if p.Domain == "" {
+	} else if p.Domain == "" || p.Domain == lost && host != "" {
 		p.Domain = strings.ToLower(host) // at workers.dev
 	}
 }

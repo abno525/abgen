@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +19,11 @@ import (
 )
 
 // newPanel is one on a PC where only podman is, and nothing is open.
-func newPanel(t *testing.T) *panel {
+func newPanel(t *testing.T) *panel { return panelAt(t, t.TempDir()) }
+
+func panelAt(t *testing.T, home string) *panel {
 	t.Helper()
-	home, bin := t.TempDir(), t.TempDir()
+	bin := t.TempDir()
 	t.Setenv("PATH", bin)
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	podman(t, "[]")
@@ -149,6 +152,14 @@ func TestWhileBusy(t *testing.T) {
 	os.WriteFile(goOn, nil, 0o600)
 	until("it stops for ever", func() bool { return !p.boxes.Busy() })
 
+	os.Remove(goOn)
+	os.WriteFile(filepath.Join(os.Getenv("PATH"), "git"), []byte("#!/bin/sh\nwhile [ ! -e "+goOn+" ]; do /bin/sleep 0.02; done; exit 1\n"), 0o755)
+	go p.ask("POST", "/api/projects", `{"name":"slow","idea":"x","template":"blank"}`)
+	until("nothing is created", p.maker.Busy)
+	change(`{"projects":"~/Code","domain":"example.org"}`, "being created")
+	os.WriteFile(goOn, nil, 0o600)
+	until("it is created for ever", func() bool { return !p.maker.Busy() })
+
 	wait := make(chan struct{})
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { <-wait; w.WriteHeader(500) }))
 	defer slow.Close()
@@ -164,18 +175,125 @@ func TestWhileBusy(t *testing.T) {
 }
 
 func TestKeepsTheRest(t *testing.T) {
-	p := newPanel(t)
-	p.mu.Lock()
-	p.set.Links, p.set.Catalog = "abc", p.home+"/list"
-	p.mu.Unlock()
+	home := t.TempDir()
+	file := home + "/.config/abgen/settings.toml"
+	write(t, file, "links = 'abc'\ncatalog = '~/list'\n")
+	p := panelAt(t, home)
 	if code, got := p.ask("PUT", "/api/settings", `{"projects":"~/Projects","domain":"example.org"}`); code != 200 {
 		t.Fatalf("%d %s", code, got)
 	}
 	if _, got := p.ask("GET", "/api/cloudflare", ""); !strings.Contains(got, `"front":"example.org"`) {
 		t.Errorf("the front page: %s", got)
 	}
-	if s, _, _ := settings.Read(p.file(), p.home); s.Links != "abc" || s.Catalog != p.home+"/list" || s.Domain != "example.org" {
-		t.Errorf("the page doesn't know these, and must not lose them: %+v", s)
+	is := func(what string, want settings.Settings) {
+		t.Helper()
+		if s, _, err := settings.Read(file, home); err != nil || s != want {
+			t.Errorf("%s: %+v %v", what, s, err)
+		}
+	}
+	is("the page doesn't know these, and must not lose them", settings.Settings{Projects: home + "/Projects", Domain: "example.org", Links: "abc", Catalog: home + "/list"})
+	// The owner writes in the file while abgen runs.
+	write(t, file, "domain = 'example.com'\nlinks = 'def'\n")
+	if code, got := p.ask("PUT", "/api/settings", `{"projects":"~/Code","domain":"example.org"}`); code != 200 {
+		t.Fatalf("%d %s", code, got)
+	}
+	is("only the folder was changed on the page", settings.Settings{Projects: home + "/Code", Domain: "example.com", Links: "def"})
+	write(t, file, "projects = '~/Hand'\n")
+	if code, got := p.ask("PUT", "/api/settings", `{"projects":"~/Code","domain":"example.net"}`); code != 200 {
+		t.Fatalf("%d %s", code, got)
+	}
+	is("only the domain was changed on the page", settings.Settings{Projects: home + "/Hand", Domain: "example.net"})
+	const wrong = "domian = 'example.com'\n"
+	write(t, file, wrong)
+	if code, got := p.ask("PUT", "/api/settings", `{"projects":"~/Code","domain":""}`); code != 409 || !strings.Contains(got, "domian") {
+		t.Errorf("a mistake in the file: %d %s", code, got)
+	}
+	if b, _ := os.ReadFile(file); string(b) != wrong {
+		t.Errorf("what the owner wrote is gone: %s", b)
+	}
+}
+
+func write(t *testing.T, file, text string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Projects of the same name in two folders have nothing to do with each other.
+func TestFolders(t *testing.T) {
+	p := newPanel(t)
+	to := func(folder, own string) {
+		t.Helper()
+		if code, got := p.ask("PUT", "/api/settings", `{"projects":"`+folder+`","domain":""}`); code != 200 {
+			t.Fatalf("%s: %d %s", folder, code, got)
+		}
+		if want := filepath.Join(p.data, own); p.own != want || p.boxes.Data != want || p.boxes.Catalog != want+"/catalog" || p.machines.File != want+"/ssh.json" {
+			t.Errorf("%s: %s, want %s", folder, p.own, want)
+		}
+	}
+	idea := func(name string) {
+		t.Helper()
+		if code, got := p.ask("POST", "/api/ideas", `{"name":"`+name+`","idea":"x","template":"page"}`); code != 200 && code != 201 {
+			t.Fatalf("%d %s", code, got)
+		}
+	}
+	list := func(want string) {
+		t.Helper()
+		all, _ := p.store.List()
+		got := ""
+		for _, c := range all {
+			got += c.Name + " "
+		}
+		if got != want {
+			t.Errorf("the list has %q, want %q", got, want)
+		}
+	}
+	idea("first") // before there is a folder at all
+	to("~/Code", ".")
+	list("first ")
+	os.MkdirAll(p.home+"/Code/iss", 0o755)
+	os.MkdirAll(p.data+"/homes/iss", 0o755)
+	was := p.store
+	if code, _ := p.ask("PUT", "/api/settings", `{"projects":"~/Code","domain":"example.org"}`); code != 200 || p.store != was {
+		t.Error("two stores for one list")
+	}
+	to("~/Other", "folders/2")
+	list("")
+	idea("second")
+	to("~/Code", ".")
+	list("first ")
+	to("~/Third", "folders/3")
+	to("~/Other", "folders/2")
+	list("second ")
+	to("~/Code", ".")
+	os.Rename(p.home+"/Code", p.home+"/Work")
+	to("~/Work", ".") // it was renamed
+	list("first ")
+	os.Symlink(p.home+"/Work", p.home+"/W")
+	to("~/W", ".")
+	to("~/Work", ".")
+	os.Remove(p.home + "/W")
+	os.Rename(p.home+"/Work", p.home+"/unplugged")
+	to("~/New", "folders/4") // nothing of it is there
+	os.Rename(p.home+"/unplugged", p.home+"/Work")
+	to("~/Work", ".")
+	list("first ")
+
+	// The same after a restart, also when the file was changed by hand.
+	write(t, p.file(), "projects = '~/Other'\n")
+	if q := panelAt(t, p.home); q.own != p.data+"/folders/2" {
+		t.Errorf("after a restart: %s", q.own)
+	}
+	if own, err := p.place(p.home+"/Fifth", false); err != nil || own != p.data+"/folders/5" {
+		t.Errorf("%s %v", own, err)
+	}
+	if b, _ := os.ReadFile(p.data + "/places.json"); strings.Contains(string(b), "Fifth") {
+		t.Error("just looking changed something")
+	}
+	write(t, p.data+"/places.json", "{broken")
+	if _, err := p.place(p.home+"/Work", true); err == nil || !strings.Contains(err.Error(), "places.json") {
+		t.Errorf("a broken file looks like an empty one: %v", err)
 	}
 }
 

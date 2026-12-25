@@ -229,6 +229,13 @@ func TestTakeBackFromAnOddHome(t *testing.T) {
 	if note, _ := m.Revoke(ctx, "zeta", "workbox"); !strings.Contains(note, "path escapes") || !strings.Contains(note, "No route") {
 		t.Errorf("neither side worked, and it says %q", note)
 	}
+	if a := access(t, m)["zeta"]; len(a) != 1 || a[0].Left || m.Drop("zeta", "workbox") == nil {
+		t.Errorf("the project still has its key, and that is forgotten: %v", a)
+	}
+	in.stuck = nil
+	if note, err := m.Revoke(ctx, "zeta", "workbox"); err != nil || !strings.Contains(note, "has no key any more") || !access(t, m)["zeta"][0].Left {
+		t.Errorf("%q %v", note, err)
+	}
 }
 
 // By now the name can mean another machine. The old one still has the key.

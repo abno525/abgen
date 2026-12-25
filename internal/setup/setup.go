@@ -76,8 +76,8 @@ func (s *Setup) git(ctx context.Context) Part {
 	if !there("git") {
 		return Part{State: "todo", Note: "It keeps every version of your projects, and isn't installed.", Next: "programs", Needed: true}
 	}
-	name, _ := s.run(ctx, "git", "config", "--global", "--get", "user.name")
-	email, _ := s.run(ctx, "git", "config", "--global", "--get", "user.email")
+	name, _ := s.run(ctx, "git", "config", "--global", "--includes", "--get", "user.name")
+	email, _ := s.run(ctx, "git", "config", "--global", "--includes", "--get", "user.email")
 	if name == "" || email == "" {
 		return Part{State: "todo", Note: "It writes a name and an email into every version of a project, and doesn't know yours.", Next: "identity", Needed: true}
 	}

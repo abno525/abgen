@@ -45,6 +45,7 @@ type Maker struct {
 	mu    sync.Mutex // one project at a time
 	ask   sync.Mutex
 	login string // on GitHub
+	asked time.Time
 }
 
 // Order is what the owner asks for. From is the idea it starts from, if any.
@@ -288,12 +289,22 @@ func (m *Maker) onGitHub(ctx context.Context, name string) Answer {
 	return unknown
 }
 
-// user is who gh is logged in as. That is asked once.
+// Busy: a project is being made right now.
+func (m *Maker) Busy() bool {
+	free := m.mu.TryLock()
+	if free {
+		m.mu.Unlock()
+	}
+	return !free
+}
+
+// user is who gh is logged in as. That can change while abgen runs.
 func (m *Maker) user(ctx context.Context) string {
 	m.ask.Lock()
 	defer m.ask.Unlock()
-	if m.login == "" {
+	if m.login == "" || time.Since(m.asked) > time.Minute {
 		m.login, _ = run(ctx, "", "gh", "api", "user", "--jq", ".login")
+		m.asked = time.Now()
 	}
 	return m.login
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,7 +42,11 @@ type panel struct {
 
 	mu       sync.Mutex // one change at a time
 	set      settings.Settings
-	first    bool // the owner hasn't seen the settings yet
+	first    bool   // the owner hasn't seen the settings yet
+	own      string // where the list and the conversations for the folder of projects are
+	list     string // the folder that store is
+	store    *catalog.Store
+	maker    *create.Maker
 	ctx      context.Context
 	cloud    *cloudflare.Cloud
 	setup    *setup.Setup
@@ -55,11 +60,9 @@ type panel struct {
 func (p *panel) file() string    { return filepath.Join(p.keys, "settings.toml") }
 func (p *panel) address() string { return fmt.Sprintf("http://abgen.localhost:%d/", p.port) }
 
-func (p *panel) catalog(s settings.Settings) string {
-	if s.Catalog != "" {
-		return s.Catalog
-	}
-	return filepath.Join(p.data, "catalog")
+// catalog is the folder with the list. own is what place says.
+func (p *panel) catalog(s settings.Settings, own string) string {
+	return cmp.Or(s.Catalog, filepath.Join(own, "catalog"))
 }
 
 func (p *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) { (*p.now.Load()).ServeHTTP(w, r) }
@@ -88,21 +91,30 @@ func (p *panel) start(ctx context.Context, s settings.Settings, first bool) erro
 
 // build makes the parts for these settings, and lets them answer from now on.
 func (p *panel) build(s settings.Settings) error {
-	store, err := catalog.Open(p.catalog(s))
+	own, err := p.place(s.Projects, true)
 	if err != nil {
 		return err
 	}
-	if p.boxes == nil || s.Projects != p.set.Projects {
-		p.work(s, store)
+	if list := p.catalog(s, own); list != p.list { // one store for all: it lets one change happen at a time
+		store, err := catalog.Open(list)
+		if err != nil {
+			return err
+		}
+		p.list, p.store = list, store
 	}
+	p.own = own
+	if p.boxes == nil || s.Projects != p.set.Projects {
+		p.work(s)
+	}
+	p.maker = &create.Maker{Root: s.Projects, Domain: s.Domain, Store: p.store, Lookup: names.Lookup, Workers: p.workers}
 	front := "" // the page that has links to the others
 	if s.Links != "" {
 		front = s.Domain
 	}
 	h := web.Handler(web.Parts{
-		Store: store, Port: p.port, Front: front, Boxes: p.boxes, Machines: p.machines, Deployer: p.deployer, Cloud: p.cloud, Notes: p.notes,
+		Store: p.store, Port: p.port, Front: front, Boxes: p.boxes, Machines: p.machines, Deployer: p.deployer, Cloud: p.cloud, Notes: p.notes,
 		Setup: p.setup, Owner: p, Start: service.Login{Home: p.home},
-		Pictures: pictures.Open(filepath.Join(p.data, "pictures")),
+		Pictures: pictures.Open(filepath.Join(own, "pictures")),
 		Pusher:   &push.Pusher{Root: s.Projects, Keys: p.keys},
 		Scan: func(ctx context.Context, projects []catalog.Project) scan.Result {
 			return scan.All(ctx, s.Projects, projects, http.DefaultClient)
@@ -110,7 +122,8 @@ func (p *panel) build(s settings.Settings) error {
 		Look: func(ctx context.Context, project catalog.Project) scan.Entry {
 			return scan.One(ctx, s.Projects, project, http.DefaultClient)
 		},
-		Maker: &create.Maker{Root: s.Projects, Domain: s.Domain, Store: store, Lookup: names.Lookup, Workers: p.workers},
+		Maker: p.maker,
+		Room:  func(name string) error { return trash.Ready(p.trash, filepath.Join(s.Projects, name)) },
 		Away:  func(path string) error { return trash.Put(p.trash, path) },
 	})
 	p.set = s
@@ -120,15 +133,15 @@ func (p *panel) build(s settings.Settings) error {
 
 // work makes the parts that know what goes on in the projects. They stay as long
 // as the folder does.
-func (p *panel) work(s settings.Settings, store *catalog.Store) {
+func (p *panel) work(s settings.Settings) {
 	run := filepath.Join(p.data, "run")
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
 		run = filepath.Join(dir, "abgen")
 	}
-	boxes := &box.Boxes{Root: s.Projects, Data: p.data, Catalog: p.catalog(s), Keys: p.keys, Home: p.home}
-	far := &machines.Machines{File: filepath.Join(p.data, "ssh.json"), Config: p.ssh, Run: run, Home: p.home, Root: s.Projects, Inside: boxes}
+	boxes := &box.Boxes{Root: s.Projects, Data: p.own, Catalog: p.list, Keys: p.keys, Home: p.home}
+	far := &machines.Machines{File: filepath.Join(p.own, "ssh.json"), Config: p.ssh, Run: run, Home: p.home, Root: s.Projects, Inside: boxes}
 	p.boxes, p.machines = boxes, far
-	p.deployer = &deploy.Deployer{Root: s.Projects, Data: p.data, Links: s.Links, Store: store, Cloud: p.cloud, Boxes: boxes, Lookup: names.Lookup,
+	p.deployer = &deploy.Deployer{Root: s.Projects, Data: p.data, Links: s.Links, Store: p.store, Cloud: p.cloud, Boxes: boxes, Lookup: names.Lookup,
 		Site: func(ctx context.Context, url string) scan.Site { return scan.CheckSite(ctx, http.DefaultClient, url) }}
 	p.notes = &notify.Watcher{
 		Agents: func() []box.State { return append(boxes.Agents(), far.Agents()...) },
@@ -173,8 +186,13 @@ func (p *panel) Settings() web.Settings {
 func (p *panel) Change(ctx context.Context, projects, domain string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// The file may have changed since abgen started. What the page doesn't show
+	// stays as it is there.
+	kept, first, err := settings.Read(p.file(), p.home)
+	if err != nil {
+		return fmt.Errorf("there is a mistake in your settings, so nothing was changed. Correct it first: %w", err)
+	}
 	s := p.set
-	var err error
 	if projects != settings.Short(p.set.Projects, p.home) {
 		if s.Projects, err = settings.Folder(projects, p.home); err != nil {
 			return err
@@ -188,6 +206,8 @@ func (p *panel) Change(ctx context.Context, projects, domain string) error {
 			return fmt.Errorf("%s is being deployed. Wait until that is done", name)
 		} else if p.boxes.Busy() {
 			return errors.New("a project is being opened or stopped. Wait until that is done")
+		} else if p.maker.Busy() {
+			return errors.New("a project is being created. Wait until that is done")
 		}
 		open, err := p.boxes.List(ctx)
 		if err != nil {
@@ -199,7 +219,13 @@ func (p *panel) Change(ctx context.Context, projects, domain string) error {
 	if err := os.MkdirAll(s.Projects, 0o755); err != nil {
 		return fmt.Errorf("the folder can't be made: %w", errors.Unwrap(err))
 	}
-	if err := settings.Save(p.file(), s); err != nil {
+	if first || s.Projects != p.set.Projects {
+		kept.Projects = s.Projects
+	}
+	if first || s.Domain != p.set.Domain {
+		kept.Domain = s.Domain
+	}
+	if err := settings.Save(p.file(), kept); err != nil {
 		return err
 	}
 	p.first = false

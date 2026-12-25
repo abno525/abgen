@@ -26,9 +26,11 @@ func TestRemove(t *testing.T) {
 	}
 	boxes, far, online := &fakeBoxes{open: map[string]int{"zeta": 7500}}, &fakeMachines{}, &fakeOnline{}
 	var went []string
+	var room error
 	begun, scans := make(chan struct{}, 9), make(chan struct{}, 9)
 	folders := []string{"fresh"} // without a catalog file
 	h := Handler(Parts{Store: s, Port: 7490, Boxes: boxes, Machines: far, Deployer: online, Pictures: noPictures{},
+		Room: func(string) error { return room },
 		Away: func(path string) error {
 			went = append(went, filepath.Base(path))
 			if filepath.IsAbs(path) {
@@ -78,7 +80,12 @@ func TestRemove(t *testing.T) {
 	}
 	boxes.stays, online.job = nil, &deploy.Job{}
 	refuses("on its way to Cloudflare", 409, "zeta", "being deployed")
-	online.job, far.note = &deploy.Job{Ended: true}, "workbox is off."
+	online.job, room = &deploy.Job{Ended: true}, errors.New("no trash there")
+	refuses("a disk without a trash", 409, "zeta", "no trash there")
+	if len(far.did) != 0 {
+		t.Errorf("a project that stays lost %q", far.did)
+	}
+	room, far.note = nil, "workbox is off."
 	refuses("a key that can't be taken back", 409, "zeta", "Nothing was deleted")
 	if w := ask(h, "DELETE", "/api/projects/zeta", "", func(r *http.Request) { r.Header.Del("X-Abgen") }); w.Code != 403 {
 		t.Errorf("from another site: %d", w.Code)

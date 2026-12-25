@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const gh = `#!/bin/sh
@@ -413,6 +414,34 @@ func TestRepoInPlaceOfFile(t *testing.T) {
 	b.put(t, b.dir, map[string]string{"git": "#!/bin/sh\ncase \"$*\" in *'add --all') rm a; env -u GIT_DIR -u GIT_WORK_TREE sh -c 'git init -q a; git -C a commit -q --allow-empty -m x';; esac\nexec " + git + " \"$@\"\n"})
 	if _, err := b.Push(ctx, "busy", Order{Seen: l.ID}); err != Changed {
 		t.Error(err)
+	}
+}
+
+func TestNoNameForGitHub(t *testing.T) {
+	b, ctx := setup(t), context.Background()
+	b.sh(t, "mkdir 日本 ż-ó; echo x | tee 日本/a >ż-ó/a")
+	if _, err := b.Look(ctx, "日本"); err == nil || !strings.Contains(err.Error(), "日本 has none") {
+		t.Errorf("%v", err)
+	}
+	if l, err := b.Look(ctx, "ż-ó"); err == nil || !strings.Contains(err.Error(), "has none") {
+		t.Errorf("%+v %v", l, err)
+	}
+}
+
+// The owner can log in as somebody else while abgen runs.
+func TestAnotherLogin(t *testing.T) {
+	b, ctx := setup(t), context.Background()
+	b.sh(t, "mkdir busy; echo x >busy/a")
+	if l, err := b.Look(ctx, "busy"); err != nil || l.Repo != "me/busy" {
+		t.Fatalf("%+v %v", l, err)
+	}
+	b.put(t, b.dir, map[string]string{"gh": strings.Replace(gh, "echo me ;;", "echo ann ;;", 1)})
+	if l, err := b.Look(ctx, "busy"); err != nil || l.Repo != "me/busy" {
+		t.Errorf("it is asked every time: %+v %v", l, err)
+	}
+	b.asked = b.asked.Add(-2 * time.Minute)
+	if l, err := b.Look(ctx, "busy"); err != nil || l.Repo != "ann/busy" {
+		t.Errorf("%+v %v", l, err)
 	}
 }
 

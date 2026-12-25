@@ -33,6 +33,9 @@ func setup(t *testing.T) *bench {
 			var out []box.State
 			for _, k := range []string{"zeta/claude", "zeta/claude-2", "zeta/omp", "yeti/ssh-1"} {
 				name, id, _ := strings.Cut(k, "/")
+				if b.now[k] == "closed" {
+					continue
+				}
 				one := box.Tab{ID: id, Agent: b.now[k]}
 				if id == "ssh-1" {
 					one.Machine, one.Kind = "workbox", "claude"
@@ -141,6 +144,35 @@ func TestWatcher(t *testing.T) {
 			t.Errorf("a click opened %q", b.open)
 		}
 
+		// The tab is closed, and there is a new one of its name.
+		b.does("zeta/omp", "asking")
+		b.mu.Lock()
+		b.click, b.gone = false, nil
+		b.mu.Unlock()
+		b.sees(t, "zeta/omp working")
+		b.sees(t, "zeta/omp asking", "zeta: omp has a question")
+		b.sees(t, "zeta/omp closed")
+		b.mu.Lock()
+		if strings.Join(b.gone, "") != "zeta: omp has a question" {
+			t.Errorf("a question of a tab that isn't there: %q", b.gone)
+		}
+		b.mu.Unlock()
+		b.sees(t, "zeta/omp waiting") // what it says from the start is no news
+		b.sees(t, "zeta/omp working")
+		b.sees(t, "zeta/omp waiting", "zeta: omp is done")
+		b.mu.Lock()
+		b.gone = nil
+		b.mu.Unlock()
+		b.does("zeta/omp", "closed")
+		time.Sleep(every)
+		b.sees(t, "zeta/omp waiting")
+		b.mu.Lock()
+		if len(b.gone) != 0 {
+			t.Errorf("it couldn't be seen for a moment, and the note is gone: %q", b.gone)
+		}
+		b.mu.Unlock()
+		b.sees(t, "zeta/omp working")
+
 		// "yeti: Claude on workbox is done" and Claude 2's question are still there.
 		b.gone = nil
 		stop()
@@ -182,6 +214,28 @@ func TestQuiet(t *testing.T) {
 		b.sees(t, "zeta/claude waiting")
 		b.sees(t, "zeta/claude asking", "zeta: Claude has a question")
 	})
+}
+
+// Some browsers run until they are closed.
+func TestBrowser(t *testing.T) {
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\necho \"$1 $XDG_ACTIVATION_TOKEN\" >"+bin+"/new; mv "+bin+"/new "+bin+"/asked; exec sleep 3\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	began := time.Now()
+	Browser("http://x/", "token")
+	if time.Since(began) > 2*time.Second {
+		t.Error("it waits for the browser's end")
+	}
+	for range 200 {
+		if b, err := os.ReadFile(bin + "/asked"); err == nil {
+			if string(b) != "http://x/ token\n" {
+				t.Errorf("%s", b)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("no browser")
 }
 
 // A stand-in for the desktop's program.

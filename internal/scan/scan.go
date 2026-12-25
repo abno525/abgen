@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/abno525/abgen/internal/catalog"
@@ -37,6 +39,8 @@ type Site struct {
 	Page bool   `json:"page,omitempty"` // it shows a page of its own, not a refusal or a login elsewhere
 	Code int    `json:"code,omitempty"`
 	Err  string `json:"error,omitempty"`
+
+	unasked bool // this PC couldn't even try
 }
 
 type Entry struct {
@@ -68,7 +72,8 @@ func CheckSite(ctx context.Context, c *http.Client, url string) Site {
 	}
 	res, err := one.Do(req)
 	if err != nil {
-		return Site{Err: err.Error()}
+		var dns *net.DNSError
+		return Site{Err: err.Error(), unasked: errors.Is(err, syscall.ENETUNREACH) || errors.As(err, &dns) && !dns.IsNotFound}
 	}
 	res.Body.Close()
 	to, err := res.Location()
@@ -107,6 +112,9 @@ func newest(dir string) (t time.Time) {
 // One looks at a single project.
 func One(ctx context.Context, root string, p catalog.Project, c *http.Client) Entry {
 	s := folder(ctx, root, p, c)
+	if s.Site != nil && s.Site.unasked {
+		s.Site = nil
+	}
 	return Entry{Project: p, State: s, Issues: Issues(p, s, time.Now())}
 }
 
@@ -157,22 +165,24 @@ func All(ctx context.Context, root string, projects []catalog.Project, c *http.C
 	wg.Wait()
 
 	// Every site silent at once means this PC is offline, not that they are down.
-	asked, answered := 0, 0
+	asked, answered, unasked := 0, 0, 0
 	for _, e := range out {
 		if s := e.State.Site; s != nil {
 			asked++
 			if s.Code != 0 {
 				answered++
+			} else if s.unasked {
+				unasked++
 			}
 		}
 	}
 	r := Result{Entries: out}
-	offline := asked > 1 && answered == 0
+	offline := answered == 0 && (asked > 1 || unasked > 0)
 	if offline {
 		r.Note = "No connection, so the sites weren't checked."
 	}
 	for i := range out {
-		if offline {
+		if s := out[i].State.Site; offline || s != nil && s.unasked {
 			out[i].State.Site = nil
 		}
 		out[i].Issues = Issues(out[i].Project, out[i].State, time.Now())

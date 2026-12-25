@@ -328,6 +328,30 @@ func TestNoGitHub(t *testing.T) {
 }
 
 // The panel was stopped in the middle of making something.
+func TestAnotherLogin(t *testing.T) {
+	m := maker(t)
+	if who := m.user(t.Context()); who != "me" {
+		t.Fatal(who)
+	}
+	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
+	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho ann\n"), 0o755)
+	if who := m.user(t.Context()); who != "me" {
+		t.Error("it is asked every time")
+	}
+	m.asked = m.asked.Add(-2 * time.Minute)
+	if who := m.user(t.Context()); who != "ann" {
+		t.Error(who)
+	}
+	if m.Busy() {
+		t.Error("nothing is being made")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.Busy() {
+		t.Error("something is being made")
+	}
+}
+
 func TestLeftovers(t *testing.T) {
 	m := maker(t)
 	old, young := filepath.Join(m.Root, ".abgen-new-1"), filepath.Join(m.Root, ".abgen-new-2")

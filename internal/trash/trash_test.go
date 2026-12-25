@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,54 @@ func TestPutLink(t *testing.T) {
 	}
 }
 
+// A project on another disk goes to the trash of that disk.
+func TestOtherDisk(t *testing.T) {
+	home, usb := t.TempDir(), t.TempDir()
+	was := disk
+	defer func() { disk = was }()
+	disk = func(path string) (uint64, error) {
+		if path == usb || strings.HasPrefix(path, usb+"/") {
+			return 2, nil
+		}
+		return 1, nil
+	}
+	me := strconv.Itoa(os.Getuid())
+	put := func(want string) {
+		t.Helper()
+		at := filepath.Join(usb, "my code", "zeta")
+		os.MkdirAll(at, 0o755)
+		if err := errors.Join(Ready(home+"/Trash", at), Put(home+"/Trash", at)); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(usb, want, "info/zeta.trashinfo"))
+		if _, err := os.Stat(filepath.Join(usb, want, "files/zeta")); err != nil || !strings.Contains(string(b), "\nPath=my%20code/zeta\n") {
+			t.Errorf("%s: %v %q", want, err, b)
+		}
+	}
+	put(".Trash-" + me)
+	os.Mkdir(filepath.Join(usb, ".Trash"), 0o777) // without the sticky bit it doesn't count
+	os.RemoveAll(filepath.Join(usb, ".Trash-"+me))
+	put(".Trash-" + me)
+	os.Chmod(filepath.Join(usb, ".Trash"), 0o777|os.ModeSticky)
+	put(".Trash/" + me)
+
+	os.RemoveAll(filepath.Join(usb, ".Trash"))
+	os.RemoveAll(filepath.Join(usb, ".Trash-"+me))
+	os.Symlink(home, filepath.Join(usb, ".Trash-"+me))
+	if err := Ready(home+"/Trash", filepath.Join(usb, "my code")); err == nil || !strings.Contains(err.Error(), "isn't a trash") {
+		t.Errorf("somebody else's: %v", err)
+	}
+	os.Remove(filepath.Join(usb, ".Trash-"+me))
+	os.Chmod(usb, 0o555)
+	defer os.Chmod(usb, 0o755)
+	if err := Ready(home+"/Trash", filepath.Join(usb, "my code")); err == nil || !strings.Contains(err.Error(), "no trash of its own") {
+		t.Errorf("a disk that can't be written to: %v", err)
+	}
+	if err := Ready(home+"/Trash", filepath.Join(usb, "none")); err != nil {
+		t.Errorf("nothing is there: %v", err)
+	}
+}
+
 func TestPutFails(t *testing.T) {
 	t.Parallel()
 	dir, closed := filepath.Join(t.TempDir(), "Trash"), t.TempDir()
@@ -77,7 +126,7 @@ func TestPutFails(t *testing.T) {
 	os.Mkdir(at, 0o755)
 	os.Chmod(closed, 0o555)
 	defer os.Chmod(closed, 0o755)
-	if err := Put(dir, at); err == nil {
+	if Put(dir, at) == nil || Ready(dir, at) == nil {
 		t.Error("it can't be moved")
 	}
 	if left, _ := os.ReadDir(filepath.Join(dir, "info")); len(left) != 0 {

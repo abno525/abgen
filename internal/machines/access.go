@@ -273,7 +273,7 @@ func (m *Machines) Revoke(ctx context.Context, name, machine string) (note strin
 // its home folder into anything, and a machine can be off.
 func (m *Machines) takeBack(ctx context.Context, name string, g grant) (note string, err error) {
 	inside := m.Inside.Take(ctx, name, g.Machine)
-	g.Left = true
+	g.Left = g.Left || inside == nil
 	if err := m.set(name, g); err != nil {
 		return "", err
 	}

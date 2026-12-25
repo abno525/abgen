@@ -39,6 +39,7 @@ type Pusher struct {
 	mu    sync.Mutex // one push at a time
 	ask   sync.Mutex
 	login string // on GitHub
+	asked time.Time
 	allow string // the ways git may take, if not only to GitHub: for tests
 }
 
@@ -196,7 +197,11 @@ func (p *Pusher) free(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	repo := who + "/" + strings.Trim(unfit.ReplaceAllString(name, "-"), "-.")
+	fit := strings.Trim(unfit.ReplaceAllString(name, "-"), "-.")
+	if fit == "" {
+		return "", fmt.Errorf("GitHub takes only the letters a to z, digits, dashes and dots, and %s has none of them. Make a private repo there yourself, and connect it in a terminal: git remote add origin https://github.com/%s/NAME.git", name, who)
+	}
+	repo := who + "/" + fit
 	_, err = run(ctx, "gh", "api", "repos/"+repo, "--jq", ".name")
 	switch {
 	case err == nil:
@@ -210,12 +215,12 @@ func (p *Pusher) free(ctx context.Context, name string) (string, error) {
 func (p *Pusher) user(ctx context.Context) (string, error) {
 	p.ask.Lock()
 	defer p.ask.Unlock()
-	if p.login == "" {
+	if p.login == "" || time.Since(p.asked) > time.Minute { // it can change while abgen runs
 		who, err := run(ctx, "gh", "api", "user", "--jq", ".login")
 		if err != nil {
 			return "", fmt.Errorf("GitHub can't be asked: %w", err)
 		}
-		p.login = who
+		p.login, p.asked = who, time.Now()
 	}
 	return p.login, nil
 }
