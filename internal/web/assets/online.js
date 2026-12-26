@@ -264,6 +264,7 @@ function drawJob() {
   d.drawn = now;
   steps.replaceChildren(...j.steps.map((s) => el("li", { className: s.state ?? "" },
     s.state === "doing" ? el("i", { className: "dot working" }) : el("span", { textContent: MARKS[s.state] ?? "·", ariaHidden: "true" }), s.name)));
+  inStep();
   $("#deploying-title").textContent = j.ended && j.online ? `${n} is online` : `Deploying ${n}`;
   end.replaceChildren(...[j.address && el("a", { href: j.address, target: "_blank", rel: "noreferrer", textContent: j.address }), j.note && text(j.note)].filter(Boolean));
   end.hidden = !end.childNodes.length;

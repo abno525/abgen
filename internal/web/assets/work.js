@@ -76,10 +76,16 @@ function finished() {
   else reload(...frames());
 }
 
-function dot(n) {
-  const s = work.get(n);
-  return s ? el("i", { className: `dot ${s.agent ?? ""}`, title: doing("An agent", s.agent), ariaLabel: doing("An agent", s.agent), role: "img" }) : null;
+function sign(who, agent) {
+  queueMicrotask(inStep); // it is on the page by then, and not yet seen
+  return el("i", { className: `dot ${agent ?? ""}`, title: doing(who, agent), ariaLabel: doing(who, agent), role: "img" });
 }
+// Signs are drawn anew every few seconds. All rings turn by the page's clock, so
+// that a new one goes on where the last one was.
+function inStep() {
+  for (const a of document.getAnimations()) if (a.animationName === "turn") a.startTime = 0;
+}
+const dot = (n) => (work.has(n) ? sign("An agent", work.get(n).agent) : null);
 
 function dots() {
   for (const tr of $("tbody").rows) {
@@ -254,7 +260,7 @@ function drawTabs(s) {
     const more = id.includes("-"), who = label(id).replace(KINDS.deepseek, "DeepSeek");
     return el("span", { className: "tab", role: "presentation", onauxclick: (ev) => { if (more && ev.button === 1) closeTab(id); } },
       el("button", { type: "button", role: "tab", ariaSelected: String(id === tab), onclick: () => pick(id) }, label(id),
-        agent ? el("i", { className: `dot ${agent}`, title: doing(who, agent), ariaLabel: doing(who, agent), role: "img" }) : null),
+        agent ? sign(who, agent) : null),
       more ? el("button", { type: "button", className: "close", textContent: "×", ariaLabel: `Close ${label(id)}`, title: kind === "shell" ? "Close" : "Close. Its conversation is kept.", onclick: () => closeTab(id) }) : null);
   }));
   const on = $("#tabs [aria-selected='true']");
