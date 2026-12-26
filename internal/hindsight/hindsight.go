@@ -1,7 +1,6 @@
 // Package hindsight gives a project's agents the memory that the owner's own
-// Claude Code has of that project. Hindsight's server stays on the PC. Each open
-// project gets a relay to it that leads to the project's own memory, and to none
-// of the others.
+// Claude Code has of that project. Hindsight's server stays on the PC. What an
+// agent asks there gets to the project's own memory, and to none of the others.
 package hindsight
 
 import (
@@ -28,10 +27,9 @@ import (
 type Memory struct {
 	Home string // the owner's home folder
 
-	mu     sync.Mutex
-	relays map[string]*relay // by project
-	woken  time.Time
-	wake   func() // starts Hindsight's own server, if it isn't the one here: for tests
+	mu    sync.Mutex
+	woken time.Time
+	wake  func() // starts Hindsight's own server, if it isn't the one here: for tests
 }
 
 // Plugin is the folder with Hindsight's plugin for agents.

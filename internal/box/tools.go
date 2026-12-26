@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/abno525/abgen/internal/catalog"
+	"github.com/abno525/abgen/internal/github"
 	"github.com/abno525/abgen/internal/hindsight"
 )
 
@@ -168,28 +170,65 @@ func (b *Boxes) memory() *hindsight.Memory {
 	return &b.mind
 }
 
-// remember gives a project's agents the memory that the owner's own Claude has of
-// it, and returns the port that leads there. Without one, everything else works.
-func (b *Boxes) remember(name string) int {
-	project := filepath.Join(b.Root, name)
-	if !b.memory().There() {
-		return 0
-	}
-	port, err := b.memory().Open(project, 0)
+// lead opens a project's relay. It returns the port, and whether that leads to a
+// memory. Without a relay, everything else works.
+func (b *Boxes) lead(name string) (port int, mind bool) {
+	port, err := b.ways.Open(name, 0, b.beyond(name))
 	if err == nil {
-		var conf []byte
-		if conf, err = b.memory().Config(project, port); err == nil && conf != nil {
-			if err = b.put(name, mindFile, conf); err == nil {
-				go b.memory().Wake(project)
-				return port
-			}
-		}
+		err = b.Repos(name)
 	}
-	b.memory().Close(project)
+	if err != nil {
+		log.Printf("%s: its agents can't read private repos: %v", name, err)
+	}
+	return port, port != 0 && b.remember(name, port)
+}
+
+// beyond is what a project's relay leads to.
+func (b *Boxes) beyond(name string) http.Handler {
+	mind, hub := b.memory().Handler(filepath.Join(b.Root, name)), b.hub.Handler(func() string { return b.reads(name) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, github.Path) {
+			hub.ServeHTTP(w, r)
+		} else {
+			mind.ServeHTTP(w, r)
+		}
+	})
+}
+
+// reads: the private repos that a project's agents may read.
+func (b *Boxes) reads(name string) string {
+	if b.GitHub == nil {
+		return ""
+	}
+	return b.GitHub(name)
+}
+
+// Repos tells an open project's git which repos the relay reads for it. The relay
+// asks the owner's list itself, so this is no more than the way there.
+func (b *Boxes) Repos(name string) error {
+	port := b.ways.Port(name)
+	if port == 0 {
+		return nil // it is told when the project is opened
+	}
+	return b.put(name, github.File, github.Config(b.reads(name), port))
+}
+
+// remember gives a project's agents the memory that the owner's own Claude has of
+// it, if there is one. The relay on this port leads there.
+func (b *Boxes) remember(name string, port int) bool {
+	project := filepath.Join(b.Root, name)
+	conf, err := b.memory().Config(project, port)
+	if err == nil && conf != nil {
+		err = b.put(name, mindFile, conf)
+	}
 	if err != nil {
 		log.Printf("%s has no memory: %v", name, err)
 	}
-	return 0
+	if err != nil || conf == nil {
+		return false
+	}
+	go b.memory().Wake(project)
+	return true
 }
 
 // put writes a file into a project's home folder, never through a link.

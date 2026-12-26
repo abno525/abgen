@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"slices"
@@ -202,7 +203,7 @@ func (v *server) join() {
 var errChanged = errors.New("this was changed in the meantime, in its file or in another tab. Close this and open it again")
 
 func (v *server) save(w http.ResponseWriter, r *http.Request) {
-	type fields struct{ Purpose, Status, Kind, Domain string }
+	type fields struct{ Purpose, Status, Kind, Domain, GitHub string }
 	var in struct {
 		fields
 		Was fields // what the page showed
@@ -226,13 +227,18 @@ func (v *server) save(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "there is no such project")
 		return
 	}
-	_, err := v.Store.Edit(name, func(p *catalog.Project) error {
-		if in.Was != (fields{p.Purpose, p.Status, p.Kind, p.Domain}) {
+	now, err := v.Store.Edit(name, func(p *catalog.Project) error {
+		if in.Was != (fields{p.Purpose, p.Status, p.Kind, p.Domain, p.GitHub}) {
 			return errChanged
 		}
-		p.Purpose, p.Status, p.Kind, p.Domain = strings.TrimSpace(in.Purpose), in.Status, in.Kind, strings.TrimSpace(in.Domain)
+		p.Purpose, p.Status, p.Kind, p.Domain, p.GitHub = strings.TrimSpace(in.Purpose), in.Status, in.Kind, strings.TrimSpace(in.Domain), in.GitHub
 		return nil
 	})
+	if err == nil && now.GitHub != in.Was.GitHub {
+		if err := v.Boxes.Repos(name); err != nil { // what is taken away is taken away all the same
+			log.Printf("%s: its git doesn't know yet which repos it may read: %v", name, err)
+		}
+	}
 	switch {
 	case errors.Is(err, errChanged):
 		fail(w, http.StatusConflict, err.Error())

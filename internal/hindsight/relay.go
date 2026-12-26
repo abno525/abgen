@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -15,48 +14,6 @@ import (
 	"syscall"
 	"time"
 )
-
-// relay is the way from one project's container to its memory.
-type relay struct {
-	port int
-	srv  *http.Server
-}
-
-// Open starts a project's relay on this PC, and returns its port. With a port, it
-// is that one: the project was open already when the panel was started. project is
-// the project's folder.
-func (m *Memory) Open(project string, port int) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r := m.relays[project]; r != nil && (port == 0 || r.port == port) {
-		return r.port, nil
-	} else if r != nil {
-		r.srv.Close()
-		delete(m.relays, project)
-	}
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		return 0, err
-	}
-	port = l.Addr().(*net.TCPAddr).Port
-	r := &relay{port, &http.Server{Handler: m.handler(project, port), ReadHeaderTimeout: 10 * time.Second}}
-	go r.srv.Serve(l)
-	if m.relays == nil {
-		m.relays = map[string]*relay{}
-	}
-	m.relays[project] = r
-	return port, nil
-}
-
-// Close ends a project's relay.
-func (m *Memory) Close(project string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if r := m.relays[project]; r != nil {
-		r.srv.Close()
-		delete(m.relays, project)
-	}
-}
 
 // Wake makes sure that Hindsight's server on this PC answers soon, if that is
 // where a project's memory is.
@@ -102,8 +59,10 @@ func may(r *http.Request, bank string) bool {
 	return true
 }
 
-func (m *Memory) handler(project string, port int) http.Handler {
-	host, bank := fmt.Sprintf("127.0.0.1:%d", port), bank(project)
+// Handler passes on what a project's agents ask of its memory, if it has one.
+// project is the project's folder.
+func (m *Memory) Handler(project string) http.Handler {
+	bank := bank(project)
 	proxy := &httputil.ReverseProxy{
 		FlushInterval: -1,
 		Transport:     &http.Transport{DialContext: m.dial, Proxy: http.ProxyFromEnvironment, IdleConnTimeout: 30 * time.Second},
@@ -124,8 +83,7 @@ func (m *Memory) handler(project string, port int) http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A page in the PC's browser could ask here too, but it can't hide that.
-		if r.Host != host || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || !may(r, bank) {
+		if conf, err := m.Config(project, 0); err != nil || conf == nil || !may(r, bank) {
 			http.Error(w, "this leads only to the project's own memory", http.StatusForbidden)
 			return
 		}

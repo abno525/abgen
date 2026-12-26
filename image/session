@@ -45,12 +45,17 @@ about="You work in a container that holds only this project; nothing else of the
 [ -e ~/.abgen/install ] && about+=" Right now the preview installs the project's packages. If you need them, wait until node_modules/.package-lock.json is there instead of running npm install too."
 first=$about
 
-# with adds the machines that the person lets this project use. It is asked again
-# whenever an agent starts.
+# with adds the machines and the private repos that the person lets this project
+# use. It is asked again whenever an agent starts.
 with() {
-  local names
+  local names repos
   names=$(sed -n 's/^Host //p' ~/.ssh/abgen/*.conf 2>/dev/null | paste -sd ' ')
   [ -n "$names" ] && about+=" The person lets you log in to other machines with ssh, by these names: ${names// /, }. For example: ssh ${names%% *} uptime. They are real and outside the container, so what you change there stays changed."
+  repos=$(sed -n '1s/^# //p' ~/.abgen/github 2>/dev/null)
+  case $repos in
+    '') about+=" You can read public repos at GitHub, but no private ones. If you need one, tell the person that they can allow it in abgen, with Edit." ;;
+    *) about+=" The person lets you read $([ "$repos" = all ] && echo "all repos at GitHub that they can read, private ones too" || echo "the repo $repos at GitHub, which may be private"): git clone, fetch and pull work with the usual address, https://github.com/OWNER/NAME. Git may show it as one at 127.0.0.1, which is the way there: never write that one down anywhere. You can't push, and there is no other access to GitHub, such as its API." ;;
+  esac
 }
 
 # login lets Claude Code ask for its login, unless it has one. It keeps that in

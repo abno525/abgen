@@ -1,0 +1,8 @@
+# For git in every container.
+[core]
+	# Git alone doesn't wait until a new commit is on the disk. If the PC goes off
+	# right after one, parts of it can be lost.
+	fsync = committed
+[include]
+	# The repos that the panel reads for this project, with the owner's login.
+	path = ~/.abgen/github

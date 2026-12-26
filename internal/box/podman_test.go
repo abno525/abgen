@@ -456,7 +456,7 @@ func TestPodmanWays(t *testing.T) {
 	put(t, b.Keys, map[string]string{"claude-token": "12345\n"})
 	put(t, b.Root, map[string]string{name + "/index.html": "the page"})
 	t.Cleanup(func() { b.Stop(ctx, name) })
-	if err := b.Open(ctx, name, 7997); err != nil {
+	if err := b.Open(ctx, name, 7993); err != nil {
 		t.Fatal(err)
 	}
 	in := func(script string) string {
@@ -533,7 +533,7 @@ func TestPodmanWays(t *testing.T) {
 	}
 
 	// The panel is started again, and the container goes on.
-	b.memory().Close(filepath.Join(b.Root, name))
+	b.ways.Close(name)
 	if got := in(ask + `zz-ways/config"`); !strings.HasPrefix(got, "failed") {
 		t.Errorf("without a panel: %q", got)
 	}
@@ -545,4 +545,77 @@ func TestPodmanWays(t *testing.T) {
 		t.Errorf("after a restart of the panel: %q", got)
 	}
 	again.Stop(ctx, name)
+}
+
+// Git inside reads the repos that the owner allows, by the panel and with the
+// owner's login, which is nowhere in the container.
+func TestPodmanRepos(t *testing.T) {
+	if os.Getenv("ABGEN_PODMAN") == "" {
+		t.Skip("needs podman: set ABGEN_PODMAN=1")
+	}
+	ctx, b, may := context.Background(), pc(t), ""
+	const name, key = "zz-repos", "login-that-must-not-show"
+	put(t, b.Home, map[string]string{"versions/2.0/claude": "#!/bin/sh\necho \"$*\" >~/args; sleep 600\n"})
+	put(t, b.Root, map[string]string{name + "/a": "1"})
+	put(t, b.Keys, map[string]string{"claude-token": "x"})
+	ref := strings.Repeat("a", 40) + " refs/heads/seen-it\x00 "
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, _ := r.BasicAuth(); pass != key {
+			w.Header().Set("WWW-Authenticate", "Basic")
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		fmt.Fprint(w, "001e# service=git-upload-pack\n0000", fmt.Sprintf("%04x%s\n0000", 5+len(ref), ref))
+	}))
+	defer hub.Close()
+	b.hub.At, b.hub.Token = hub.URL, func(context.Context) (string, error) { return key, nil }
+	b.GitHub = func(string) string { return may }
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	t.Cleanup(func() { b.Stop(ctx, name) })
+	if err := b.Open(ctx, name, port); err != nil {
+		t.Fatal(err)
+	}
+	in := func(script string) string {
+		out, _ := exec.Command("podman", "exec", container(name), "bash", "-c", script).CombinedOutput()
+		return string(out)
+	}
+	if got := in("git config core.fsync; git config --get-regexp url"); got != "committed\n" {
+		t.Errorf("%q", got)
+	}
+	may = "ann/zeta"
+	if err := b.Repos(name); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"https://github.com/ann/zeta", "git@github.com:ann/zeta.git"} {
+		if got := in("cd /tmp; GIT_TERMINAL_PROMPT=0 git ls-remote " + at); !strings.Contains(got, "refs/heads/seen-it") {
+			t.Errorf("%s: %s", at, got)
+		}
+	}
+	if got := in("cd ~ && git init -q x && cd x && git -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m x && git push https://github.com/ann/zeta HEAD:main"); !strings.Contains(got, "agents can't push") {
+		t.Error(got)
+	}
+	if _, err := b.Attach(ctx, name, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	args := ""
+	for i := 0; i < 50 && args == ""; i++ {
+		time.Sleep(100 * time.Millisecond)
+		args = in("cat ~/args 2>/dev/null")
+	}
+	if !strings.Contains(args, "lets you read the repo ann/zeta at GitHub") {
+		t.Errorf("Claude isn't told: %s", args)
+	}
+	if got := in("grep -rl -e " + key + " --exclude-dir=self ~ /tmp /opt/abgen; env | grep -e " + key); got != "" {
+		t.Errorf("the login is inside: %s", got)
+	}
+	may = ""
+	if got := in("cd /tmp; GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/ann/zeta"); !strings.Contains(got, "may not read it") {
+		t.Errorf("taken back, and it still works: %s", got)
+	}
 }

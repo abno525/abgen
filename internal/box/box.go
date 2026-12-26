@@ -4,6 +4,7 @@ package box
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,7 +26,9 @@ import (
 
 	"github.com/abno525/abgen/image"
 	"github.com/abno525/abgen/internal/catalog"
+	"github.com/abno525/abgen/internal/github"
 	"github.com/abno525/abgen/internal/hindsight"
+	"github.com/abno525/abgen/internal/relay"
 )
 
 // Boxes knows where things are on the PC.
@@ -36,12 +39,18 @@ type Boxes struct {
 	Catalog string // read-only, also for the project that it is part of
 	Home    string // the owner's home folder. Inside, a project's own is in its place.
 
+	// GitHub says which private repos there a project's agents may read: see
+	// catalog.Project. Without it, none.
+	GitHub func(project string) string
+
 	locks  sync.Map   // by project: it is opened or stopped, not both at once
 	shared sync.Mutex // the image and the tools belong to all
 	making making
 	busy   atomic.Int32
 	know   sync.Once
 	mind   hindsight.Memory
+	hub    github.Hub
+	ways   relay.Relays // from the open projects to those two
 }
 
 // State is an open project.
@@ -111,17 +120,20 @@ func outside(table string) (string, error) {
 	return best, nil
 }
 
-// runArgs are for the container of an open project. mind is the port of the relay
-// to its memory, or 0.
-func (b *Boxes) runArgs(name string, port, mind int, netif string, memory bool) []string {
+// runArgs are for the container of an open project. way is the port of its relay,
+// or 0, and mind says whether that leads to a memory.
+func (b *Boxes) runArgs(name string, port, way int, mind bool, netif string, memory bool) []string {
 	p := strconv.Itoa(port)
-	if mind != 0 {
-		netif += ",-T," + strconv.Itoa(mind) // the only port of the PC that it reaches
+	if way != 0 {
+		netif += ",-T," + strconv.Itoa(way) // the only port of the PC that it reaches
 	}
 	args := append(b.args(name, netif, memory), "--detach", "--replace", "--name="+container(name), "--label=abgen="+name, "--label=abgen.port="+p,
 		"--publish=127.0.0.1:"+p+":"+p, "--publish=127.0.0.1::"+strconv.Itoa(gatePort), "--env=PORT="+p, "--env=ABGEN_URL="+Address(name, port))
-	if mind != 0 {
-		args = append(args, "--label=abgen.mind="+strconv.Itoa(mind), "--env=HINDSIGHT_CONFIG="+filepath.Join(b.Home, mindFile))
+	if way != 0 {
+		args = append(args, "--label=abgen.way="+strconv.Itoa(way))
+	}
+	if mind {
+		args = append(args, "--env=HINDSIGHT_CONFIG="+filepath.Join(b.Home, mindFile))
 	}
 	return append(append(args, image.Main.Tag()), keep...)
 }
@@ -172,8 +184,9 @@ func (b *Boxes) Open(ctx context.Context, name string, port int) error {
 	if err != nil {
 		return err
 	}
-	if _, err = podman(ctx, nil, b.runArgs(name, port, b.remember(name), netif, memory)...); err != nil {
-		b.memory().Close(filepath.Join(b.Root, name))
+	way, mind := b.lead(name)
+	if _, err = podman(ctx, nil, b.runArgs(name, port, way, mind, netif, memory)...); err != nil {
+		b.ways.Close(name)
 	}
 	return err
 }
@@ -327,7 +340,7 @@ func (b *Boxes) Stop(ctx context.Context, name string) error {
 }
 
 func (b *Boxes) stop(ctx context.Context, name string) error {
-	b.memory().Close(filepath.Join(b.Root, name))
+	b.ways.Close(name)
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, err := podman(ctx, nil, "stop", "--ignore", "--time=3", container(name))
@@ -389,7 +402,7 @@ func logout(home string) error {
 	return nil
 }
 
-// List returns the open projects, and gives those a way to their memory that were
+// List returns the open projects, and opens the relays again of those that were
 // open before the panel was started.
 func (b *Boxes) List(ctx context.Context) ([]State, error) {
 	out, err := podman(ctx, nil, "ps", "--filter=label=abgen", "--format=json")
@@ -419,8 +432,10 @@ func (b *Boxes) List(ctx context.Context) ([]State, error) {
 				all[i].Gate = p.Host
 			}
 		}
-		if mind, _ := strconv.Atoi(f.Labels["abgen.mind"]); mind != 0 { // the panel may be new, and the container not
-			b.memory().Open(filepath.Join(b.Root, all[i].Name), mind)
+		// The other name is from when a relay led only to the memory. A container can
+		// also be one of another panel, with other projects.
+		if way, _ := strconv.Atoi(cmp.Or(f.Labels["abgen.way"], f.Labels["abgen.mind"])); way != 0 && b.folder(all[i].Name) == nil {
+			b.ways.Open(all[i].Name, way, b.beyond(all[i].Name))
 		}
 		wg.Go(func() {
 			all[i].Tabs, all[i].Up = b.tabs(all[i].Name), answers(ctx, port)

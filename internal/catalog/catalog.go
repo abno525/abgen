@@ -20,6 +20,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/abno525/abgen/internal/github"
 )
 
 var (
@@ -36,6 +38,7 @@ type Project struct {
 	Worker   string `toml:"worker,omitempty" json:"worker,omitempty"`     // if it differs from Name
 	Port     int    `toml:"port,omitzero" json:"port,omitempty"`          // of the preview
 	Idea     string `toml:"idea,omitempty" json:"idea,omitempty"`         // all of it, if it is longer than Purpose
+	GitHub   string `toml:"github,omitempty" json:"github,omitempty"`     // the private repos that agents may read: one as OWNER/NAME, or all
 	Template string `toml:"template,omitempty" json:"template,omitempty"` // an idea is to start from this one
 	Err      string `toml:"-" json:"error,omitempty"`                     // why the file can't be read
 }
@@ -73,6 +76,8 @@ func (p Project) check() error {
 		return fmt.Errorf("domain %q: write it like name.example.org", p.Domain)
 	case p.Port != 0 && (p.Port < 1024 || p.Port > 65535):
 		return fmt.Errorf("port %d: use 1024 to 65535", p.Port)
+	case !github.Valid(p.GitHub):
+		return fmt.Errorf("github %q: write one repo as OWNER/NAME, or all", p.GitHub)
 	case len(p.Purpose) > 300 || strings.ContainsFunc(p.Purpose, unicode.IsControl):
 		return errors.New("the purpose must be one line of at most 300 characters")
 	case utf8.RuneCountInString(p.Idea) > 8000 || strings.ContainsFunc(p.Idea, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }):
@@ -137,6 +142,18 @@ func (s *Store) List() ([]Project, error) {
 	}
 	slices.SortFunc(out, func(a, b Project) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// Get returns one project. It is empty without a file, or if that can't be read.
+func (s *Store) Get(name string) Project {
+	if ValidName(name) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if p, err := s.read(name); err == nil {
+			return p
+		}
+	}
+	return Project{Name: name}
 }
 
 // Save writes p over what is there.

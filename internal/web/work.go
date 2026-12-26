@@ -31,6 +31,7 @@ type Boxes interface {
 	Close(ctx context.Context, name, tab string) error
 	Attach(ctx context.Context, name, tab string) (*exec.Cmd, error)
 	Paste(name string, picture []byte) (path string, err error)
+	Repos(name string) error
 	Making() box.Making
 	MayRemove(name string) error
 	Remove(ctx context.Context, name string, away func(path string) error) error

@@ -34,6 +34,7 @@ type fakeBoxes struct {
 	gate   int // of all of them
 	cmd    *exec.Cmd
 	began  []string
+	told   []string // which repos they may read
 	tabs   []string // what happened to them
 	pasted []byte
 	notes  fakeNotes
@@ -121,6 +122,7 @@ func (f *fakeBoxes) Open(ctx context.Context, name string, port int) error {
 	f.open[name] = port
 	return f.err
 }
+func (f *fakeBoxes) Repos(name string) error { f.told = append(f.told, name); return f.err }
 func (f *fakeBoxes) Begin(name, first string) error {
 	f.began = append(f.began, name+": "+first)
 	return f.err
@@ -642,5 +644,38 @@ func TestPanelAddress(t *testing.T) {
 	}
 	if w := from("abgen.localhost:7490", "/api/projects", "same-site"); w.Code != 403 {
 		t.Errorf("a preview got the list: %d", w.Code)
+	}
+}
+
+// Which private repos the agents may read is the owner's choice, and an open
+// project knows it at once.
+func TestMayRead(t *testing.T) {
+	f := &fakeBoxes{open: map[string]int{}}
+	h, s := setupWork(t, f)
+	was := s.Get("zeta")
+	body := func(before, now string) string {
+		b, _ := json.Marshal(map[string]any{"purpose": was.Purpose, "status": "active", "kind": was.Kind, "domain": was.Domain, "github": now,
+			"was": map[string]string{"purpose": was.Purpose, "status": was.Status, "kind": was.Kind, "domain": was.Domain, "github": before}})
+		was.Status = "active"
+		return string(b)
+	}
+	if w := ask(h, "PUT", "/api/projects/zeta", body("", "ann/zeta"), nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"github":"ann/zeta"`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if s.Get("zeta").GitHub != "ann/zeta" || len(f.told) != 1 {
+		t.Errorf("%+v, told %q", s.Get("zeta"), f.told)
+	}
+	if w := ask(h, "PUT", "/api/projects/zeta", body("ann/zeta", "ann/zeta"), nil); w.Code != 200 || len(f.told) != 1 {
+		t.Errorf("nothing has changed: %d, told %q", w.Code, f.told)
+	}
+	if w := ask(h, "PUT", "/api/projects/zeta", body("", "all"), nil); w.Code != 409 || s.Get("zeta").GitHub != "ann/zeta" {
+		t.Errorf("the page showed something else: %d", w.Code)
+	}
+	if w := ask(h, "PUT", "/api/projects/zeta", body("ann/zeta", "some"), nil); w.Code != 400 {
+		t.Errorf("%d", w.Code)
+	}
+	f.err = errors.New("no")
+	if w := ask(h, "PUT", "/api/projects/zeta", body("ann/zeta", ""), nil); w.Code != 200 || s.Get("zeta").GitHub != "" || len(f.told) != 2 {
+		t.Errorf("%d, told %q", w.Code, f.told)
 	}
 }

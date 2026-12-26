@@ -33,6 +33,7 @@ ENV LANG=C.UTF-8 RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/cache/cargo \
     PATH=/usr/local/bin:/usr/local/go/bin:/usr/local/cargo/bin:/usr/bin:/bin
 COPY tmux.conf /etc/tmux.conf
 COPY hosts /etc/hosts
+COPY gitconfig /etc/gitconfig
 COPY --chmod=755 documents /usr/local/lib/documents
 RUN ln -s ../lib/documents/documents.py /usr/local/bin/documents
 COPY --chmod=755 gate preview session /usr/local/bin/

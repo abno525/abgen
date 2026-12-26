@@ -138,7 +138,9 @@ func (p *panel) work(s settings.Settings) {
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
 		run = filepath.Join(dir, "abgen")
 	}
-	boxes := &box.Boxes{Root: s.Projects, Data: p.own, Catalog: p.list, Keys: p.keys, Home: p.home}
+	store := p.store
+	boxes := &box.Boxes{Root: s.Projects, Data: p.own, Catalog: p.list, Keys: p.keys, Home: p.home,
+		GitHub: func(project string) string { return store.Get(project).GitHub }}
 	far := &machines.Machines{File: filepath.Join(p.own, "ssh.json"), Config: p.ssh, Run: run, Home: p.home, Root: s.Projects, Inside: boxes}
 	p.boxes, p.machines = boxes, far
 	go boxes.List(p.ctx) // those that are still open need this panel for their memory

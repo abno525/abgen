@@ -1,16 +1,22 @@
 package box
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/abno525/abgen/internal/github"
 )
 
 // put writes files, given as path and content, below dir.
@@ -208,8 +214,8 @@ func TestTools(t *testing.T) {
 func TestMemory(t *testing.T) {
 	t.Parallel()
 	b := pc(t)
-	if b.remember("zeta") != 0 {
-		t.Error("there is no Hindsight")
+	if port, mind := b.lead("zeta"); port == 0 || mind {
+		t.Errorf("there is no Hindsight, but a relay: %d %v", port, mind)
 	}
 	put(t, b.Home, map[string]string{
 		".hindsight/coding-agents/dist/mcp-server.js":    "x",
@@ -236,17 +242,20 @@ func TestMemory(t *testing.T) {
 			t.Errorf("%s: %+v", event, all)
 		}
 	}
-	port := b.remember("zeta")
-	if s := read(t, b.Data, "homes/zeta", mindFile); port == 0 || !strings.Contains(s, fmt.Sprintf(`"http://127.0.0.1:%d"`, port)) || strings.Contains(s, "SECRET") {
+	port, mind := b.lead("zeta")
+	if s := read(t, b.Data, "homes/zeta", mindFile); port == 0 || !mind || !strings.Contains(s, fmt.Sprintf(`"http://127.0.0.1:%d"`, port)) || strings.Contains(s, "SECRET") {
 		t.Errorf("%d: %s", port, s)
 	}
-	if b.remember("zeta") != port || b.remember("other") == port {
-		t.Error("a port for each project")
+	if again, _ := b.lead("zeta"); again != port {
+		t.Errorf("another port: %d", again)
+	}
+	if other, _ := b.lead("other"); other == port {
+		t.Error("two projects share a port")
 	}
 	outside := t.TempDir()
 	os.RemoveAll(filepath.Join(b.Data, "homes/zeta/.hindsight"))
 	link(t, outside, filepath.Join(b.Data, "homes/zeta/.hindsight"))
-	if b.remember("zeta") != 0 || len(tree(t, outside)) != 0 {
+	if _, mind := b.lead("zeta"); mind || len(tree(t, outside)) != 0 {
 		t.Error("followed a link that an agent made")
 	}
 	os.RemoveAll(filepath.Join(b.Home, ".hindsight"))
@@ -384,5 +393,67 @@ func TestBegin(t *testing.T) {
 	read(t, filepath.Join(b.Data, "homes/gopher"), ".abgen/watch")
 	if b.Begin("../x", "") == nil {
 		t.Error("began outside")
+	}
+}
+
+// What the owner allows gets to the project's git at once, and the relay asks the
+// owner's list for each request.
+func TestRepos(t *testing.T) {
+	t.Parallel()
+	b, may := pc(t), ""
+	if err := b.prepareHome("zeta"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Repos("zeta"); err != nil {
+		t.Errorf("it isn't open: %v", err)
+	}
+	port, _ := b.lead("zeta")
+	if got := read(t, b.Data, "homes/zeta", github.File); port == 0 || got != "" {
+		t.Errorf("nothing is allowed: %q", got)
+	}
+	b.GitHub = func(project string) string { return map[string]string{"zeta": may}[project] }
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, _ := r.BasicAuth(); pass != "the-login" {
+			w.WriteHeader(401)
+		}
+		fmt.Fprint(w, r.URL.Path)
+	}))
+	t.Cleanup(hub.Close)
+	b.hub.At, b.hub.Token = hub.URL, func(context.Context) (string, error) { return "the-login", nil }
+	ask := func(path string) string {
+		res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, path))
+		if err != nil {
+			return err.Error()
+		}
+		defer res.Body.Close()
+		s, _ := io.ReadAll(res.Body)
+		return fmt.Sprint(res.StatusCode, " ", string(s))
+	}
+	const read1 = "/github/ann/zeta/info/refs?service=git-upload-pack"
+	if got := ask(read1); !strings.HasPrefix(got, "403 abgen: ann/zeta is private") {
+		t.Error(got)
+	}
+	may = "ann/zeta"
+	if err := b.Repos("zeta"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := read(t, b.Data, "homes/zeta", github.File), fmt.Sprintf("# ann/zeta\n[url \"http://127.0.0.1:%d/github/ann/zeta\"]\n", port); !strings.HasPrefix(got, want) {
+		t.Errorf("%q", got)
+	}
+	if got := ask(read1); got != "200 /ann/zeta.git/info/refs" {
+		t.Error(got)
+	}
+	if got := ask("/v1/default/banks"); !strings.HasPrefix(got, "403 ") || strings.Contains(got, "abgen: ") {
+		t.Errorf("that is for the memory: %s", got)
+	}
+	outside := t.TempDir()
+	os.RemoveAll(filepath.Join(b.Data, "homes/zeta/.abgen"))
+	link(t, outside, filepath.Join(b.Data, "homes/zeta/.abgen"))
+	if err := b.Repos("zeta"); err == nil || len(tree(t, outside)) != 0 {
+		t.Error("followed a link that an agent made")
+	}
+	b.ways.Close("zeta")
+	if got := ask(read1); strings.HasPrefix(got, "2") {
+		t.Error("it is closed")
 	}
 }

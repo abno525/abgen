@@ -156,3 +156,20 @@ func TestHead(t *testing.T) {
 		t.Errorf("no repo: %q", h)
 	}
 }
+
+func TestGitHubRepo(t *testing.T) {
+	t.Parallel()
+	dir := pushed(t)
+	for _, c := range []struct{ do, want string }{
+		{"true", ""}, // it is a folder
+		{"git remote set-url origin git@github.com:ann/zeta.git", "ann/zeta"},
+		{"git remote add other https://github.com/ann/other", "ann/zeta"},
+		{"git remote rename origin mine", ""}, // which of the two?
+		{"git remote remove mine", "ann/other"},
+	} {
+		sh(t, dir, c.do)
+		if g := ReadGit(context.Background(), dir); g.GitHub != c.want || g.Err != "" {
+			t.Errorf("after %s: %q %s", c.do, g.GitHub, g.Err)
+		}
+	}
+}

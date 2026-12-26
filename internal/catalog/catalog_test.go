@@ -214,3 +214,23 @@ func TestRemove(t *testing.T) {
 		t.Errorf("%+v, %q", all, went)
 	}
 }
+
+func TestGitHub(t *testing.T) {
+	s, dir := open(t)
+	for _, may := range []string{"ann/zeta", "all", ""} {
+		if err := s.Save(Project{Name: "zeta", Status: "active", Kind: "tool", GitHub: may}); err != nil || s.Get("zeta").GitHub != may {
+			t.Errorf("%q: %v", may, err)
+		}
+	}
+	if err := s.Save(Project{Name: "zeta", Status: "active", Kind: "tool", GitHub: "zeta"}); err == nil {
+		t.Error("whose zeta?")
+	}
+	// Without a file that can be read, nothing is allowed.
+	os.WriteFile(filepath.Join(dir, "typo.toml"), []byte("status = \"active\"\nkind = \"tool\"\ngithub = \"all\"\nx = 1\n"), 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(dir), "out.toml"), []byte("status = \"active\"\nkind = \"tool\"\ngithub = \"all\"\n"), 0o644)
+	for _, name := range []string{"typo", "none", "../out", ""} {
+		if got := s.Get(name); got != (Project{Name: name}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/abno525/abgen/internal/catalog"
+	"github.com/abno525/abgen/internal/github"
 	"github.com/abno525/abgen/internal/gitsafe"
 )
 
@@ -82,8 +83,7 @@ type Order struct {
 var Changed = errors.New("something has changed since you looked. Look again")
 
 var (
-	atGitHub = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w-][\w.-]*)/([\w.-]+?)(?:\.git)?/?$`)
-	unfit    = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+	unfit = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 )
 
 // ignored is what no repo should have.
@@ -176,11 +176,10 @@ func (p *Pusher) repo(ctx context.Context, r *gitsafe.Repo, remote string) (stri
 			return "", fmt.Errorf("its remote %s has the setting %s. Push it in a terminal", remote, s)
 		}
 	}
-	m := atGitHub.FindStringSubmatch(urls[0])
-	if m == nil {
-		return "", errors.New("its remote isn't at GitHub. Push it in a terminal")
+	if at := github.Repo(urls[0]); at != "" {
+		return at, nil
 	}
-	return m[1] + "/" + m[2], nil
+	return "", errors.New("its remote isn't at GitHub. Push it in a terminal")
 }
 
 func (p *Pusher) visible(ctx context.Context, repo string) (public, unknown bool, err error) {

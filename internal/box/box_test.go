@@ -3,6 +3,7 @@ package box
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ import (
 func TestArgs(t *testing.T) {
 	t.Parallel()
 	b := &Boxes{Root: "/home/ann/p", Data: "/home/ann/.local/share/abgen", Keys: "/home/ann/.config/abgen", Home: "/home/ann"}
-	got := b.runArgs("sums+", 7501, 0, "eth0", false)
+	got := b.runArgs("sums+", 7501, 0, false, "eth0", false)
 	for _, want := range []string{
 		"--rm", "--init", "--userns=keep-id", "--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=2048", "--oom-score-adj=600",
 		"--no-hosts", "--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,--ipv4-only,--host-lo-to-ns-lo", "--publish=127.0.0.1:7501:7501", "--publish=127.0.0.1::17490",
@@ -47,17 +48,17 @@ func TestArgs(t *testing.T) {
 	}
 	b.Catalog = "/home/ann/p/abgen/catalog"
 	const ro = "--volume=/home/ann/p/abgen/catalog:/home/ann/p/abgen/catalog:ro"
-	if got := b.runArgs("abgen", 1, 0, "eth0", false); !slices.Contains(got, ro) {
+	if got := b.runArgs("abgen", 1, 0, false, "eth0", false); !slices.Contains(got, ro) {
 		t.Errorf("an agent in abgen itself could change every project's entry: %q", got)
 	}
-	if slices.Contains(b.runArgs("abgen2", 1, 0, "eth0", false), ro) {
+	if slices.Contains(b.runArgs("abgen2", 1, 0, false, "eth0", false), ro) {
 		t.Error("another project sees the catalog")
 	}
-	if !slices.Contains(b.runArgs("a", 1, 0, "eth0", true), "--memory=4g") {
+	if !slices.Contains(b.runArgs("a", 1, 0, false, "eth0", true), "--memory=4g") {
 		t.Error("no memory limit where there could be one")
 	}
-	got = b.runArgs("a", 1, 4321, "eth0", false)
-	for _, want := range []string{"--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,-T,4321,--ipv4-only,--host-lo-to-ns-lo", "--label=abgen.mind=4321", "--env=HINDSIGHT_CONFIG=/home/ann/.hindsight/coding-agent.json"} {
+	got = b.runArgs("a", 1, 4321, true, "eth0", false)
+	for _, want := range []string{"--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,-T,4321,--ipv4-only,--host-lo-to-ns-lo", "--label=abgen.way=4321", "--env=HINDSIGHT_CONFIG=/home/ann/.hindsight/coding-agent.json"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("%s is missing in %q", want, got)
 		}
@@ -233,4 +234,32 @@ func TestListWithoutPodman(t *testing.T) {
 	if all, err := (&Boxes{}).List(context.Background()); err != nil || all == nil || len(all) != 0 {
 		t.Errorf("%v %v", all, err)
 	}
+}
+
+// Two panels can run at once, each with its own projects. Neither takes the way
+// to the PC from the other's.
+func TestRelaysOfItsOwn(t *testing.T) {
+	bin, b := t.TempDir(), &Boxes{Root: t.TempDir(), Data: t.TempDir(), Home: t.TempDir()}
+	var ports [2]int
+	for i := range ports {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports[i] = l.Addr().(*net.TCPAddr).Port
+		l.Close()
+	}
+	put(t, b.Root, map[string]string{"zeta/a": ""})
+	put(t, bin, map[string]string{"podman": fmt.Sprintf(`#!/bin/sh
+echo '[{"Labels":{"abgen":"zeta","abgen.way":"%d"}},{"Labels":{"abgen":"theirs","abgen.way":"%d"}}]'
+`, ports[0], ports[1])})
+	os.Chmod(filepath.Join(bin, "podman"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if all, err := b.List(context.Background()); err != nil || len(all) != 2 {
+		t.Fatal(all, err)
+	}
+	if b.ways.Port("zeta") != ports[0] || b.ways.Port("theirs") != 0 {
+		t.Errorf("%d and %d, want %d and 0", b.ways.Port("zeta"), b.ways.Port("theirs"), ports[0])
+	}
+	b.ways.Close("zeta")
 }

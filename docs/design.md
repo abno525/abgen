@@ -183,6 +183,19 @@ It protects against an agent's mistakes, not against hostile code.
 - **Secrets:** all outgoing commits are checked, also for what a later one takes
   out again. The text says where and which kind, never the value.
 
+- **Agents read private repos through the panel,** if the owner allows it for the
+  project. `/etc/gitconfig` in the container leads git to the project's relay, and
+  the relay adds the login that `gh` has. A token inside would do more than read,
+  and an agent could keep it.
+- **The relay knows only the two requests that git reads a repo with.** It asks
+  GitHub without the login first, so public repos never get it. Git LFS isn't
+  among the two.
+- **The owner's list is asked for each request,** so what is taken back ends at
+  once. An agent can change its project's remote, so the list has the repo's name
+  as the owner saw it.
+- **New commits are forced to the disk** in the containers (`core.fsync`). When
+  the PC lost its power right after one, git's files were damaged.
+
 ## Other machines
 
 - **The connection is the PC's own `ssh`,** with your settings and keys. Nothing

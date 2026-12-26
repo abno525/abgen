@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/abno525/abgen/internal/relay"
 )
 
 // pc makes up a PC where Claude Code remembers with Hindsight, and a server that
@@ -39,6 +41,18 @@ func pc(t *testing.T, settings string) *Memory {
 	return m
 }
 
+// open lets the project zeta ask, and returns the port for that.
+func open(t *testing.T, m *Memory) int {
+	t.Helper()
+	var r relay.Relays
+	port, err := r.Open("zeta", 0, m.Handler("/p/zeta"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close("zeta") })
+	return port
+}
+
 func ask(t *testing.T, method string, port int, path, body string, headers ...string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), strings.NewReader(body))
@@ -62,11 +76,7 @@ func ask(t *testing.T, method string, port int, path, body string, headers ...st
 func TestOnlyItsOwnMemory(t *testing.T) {
 	t.Parallel()
 	m := pc(t, `{"serverMode":"self-hosted","apiUrl":"URL/","apiToken":"the-token"}`)
-	port, err := m.Open("/p/zeta", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close("/p/zeta")
+	port := open(t, m)
 	const own = "/v1/default/banks/coding-agent%3A%3Azeta"
 	for _, c := range []struct{ method, path string }{
 		{"GET", "/health"}, {"GET", "/version"}, {"GET", "/v1/version"}, {"GET", own + "/config"}, {"GET", own + "/documents?limit=1"},
@@ -96,40 +106,12 @@ func TestOnlyItsOwnMemory(t *testing.T) {
 	if code, _ := ask(t, "POST", port, own+"/import", strings.Repeat(" ", 2<<20)); code != 403 {
 		t.Error("nobody looked at all of it")
 	}
-	for _, h := range [][]string{{"Origin", "https://example.org"}, {"Sec-Fetch-Site", "cross-site"}, {"Host", "example.org"}} {
-		if code, _ := ask(t, "GET", port, own+"/config", "", h...); code != 403 {
-			t.Errorf("a page in the browser can read it, with %q", h)
-		}
+	if code, got := ask(t, "GET", open(t, pc(t, `{"serverMode":"self-hosted","apiUrl":"URL"}`)), "/health", "", "Authorization", "Bearer mine"); code != 200 || strings.Contains(got, "mine") {
+		t.Errorf("it passes on what only looks like a key: %d %s", code, got)
 	}
-}
-
-func TestOpenAndClose(t *testing.T) {
-	t.Parallel()
-	m := pc(t, `{"serverMode":"self-hosted","apiUrl":"URL"}`)
-	port, _ := m.Open("/p/zeta", 0)
-	if again, err := m.Open("/p/zeta", 0); again != port || err != nil {
-		t.Errorf("another one: %d %v", again, err)
+	if code, got := ask(t, "GET", open(t, pc(t, `{"serverMode":"self-hosted","apiUrl":"URL","disabled":true}`)), "/health", ""); code != 403 {
+		t.Errorf("the owner has switched it off: %d %s", code, got)
 	}
-	if again, err := m.Open("/p/zeta", port); again != port || err != nil {
-		t.Errorf("another one: %d %v", again, err)
-	}
-	if other, err := m.Open("/p/other", 0); other == port || err != nil {
-		t.Errorf("two projects share one: %d %v", other, err)
-	}
-	m.Close("/p/zeta")
-	m.Close("/p/zeta")
-	if code, _ := ask(t, "GET", port, "/health", ""); code != 0 {
-		t.Error("it still answers")
-	}
-	// The panel is started again while the project goes on.
-	if again, err := m.Open("/p/zeta", port); again != port || err != nil {
-		t.Errorf("%d %v", again, err)
-	}
-	if code, got := ask(t, "GET", port, "/health", "", "Authorization", "Bearer mine"); code != 200 || strings.Contains(got, "mine") {
-		t.Errorf("it doesn't answer, or passes on what only looks like a key: %d %s", code, got)
-	}
-	m.Close("/p/zeta")
-	m.Close("/p/other")
 }
 
 func TestServer(t *testing.T) {
@@ -224,8 +206,7 @@ func wake(t *testing.T, first bool) {
 			}
 		}()
 	}
-	port, _ := m.Open("/p/zeta", 0)
-	defer m.Close("/p/zeta")
+	port := open(t, m)
 	if first {
 		if m.Wake("/p/zeta"); len(starts) != 1 {
 			t.Error("nobody started it")

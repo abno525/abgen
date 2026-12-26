@@ -171,6 +171,7 @@ function details(other) {
       el("button", { type: "button", textContent: a.left ? "Try again" : "Take back", onclick: () => revoke(p.name, a.machine) }),
       a.left ? el("button", { type: "button", textContent: "Forget", title: `Stop listing it. The key opens ${a.machine} until its line in ~/.ssh/authorized_keys there is gone.`, onclick: () => drop(p.name, a.machine) }) : null));
   }
+  add("May read", p.github && (p.github === "all" ? "Every repo that you can read at GitHub" : `${p.github} at GitHub`));
   add("Section", section(p.kind));
   add("Address", site(e));
   add(`On ${cloud.front}`, onFront(e));
@@ -232,13 +233,18 @@ function edit(e) {
   f.kind.replaceChildren(...sections().map((k) => new Option(section(k), k)));
   f.kind.value = p.kind || "tool";
   f.domain.value = p.domain ?? "";
+  const may = p.github ?? "", own = e.state.git.github;
+  f.github.replaceChildren(new Option("Only public repos", ""),
+    ...[...new Set([own, may])].filter((r) => r && r !== "all").map((r) => new Option(r === own ? `Its own repo too, ${r}` : `One repo too, ${r}`, r)),
+    new Option("Every repo that you can read, private ones too", "all"));
+  f.github.value = may;
   $("#edit-error").hidden = true;
   $("#edit").showModal();
 }
 
 // put changes a project's entry. The server refuses if it isn't as shown here any more.
 async function put(e, change) {
-  const { purpose = "", status = "", kind = "", domain = "" } = e.project, was = { purpose, status, kind, domain };
+  const { purpose = "", status = "", kind = "", domain = "", github = "" } = e.project, was = { purpose, status, kind, domain, github };
   const now = await api("PUT", `/api/projects/${encodeURIComponent(name(e))}`, { ...was, ...change, was });
   entries[entries.findIndex((x) => name(x) === name(now))] = now;
   return now;
@@ -248,7 +254,7 @@ async function save(ev) {
   ev.preventDefault();
   const f = $("#edit form"), e = editing;
   try {
-    const now = await put(e, { purpose: f.purpose.value, status: f.status.value, kind: f.kind.value, domain: f.domain.value });
+    const now = await put(e, { purpose: f.purpose.value, status: f.status.value, kind: f.kind.value, domain: f.domain.value, github: f.github.value });
     if ((e.project.domain ?? "") !== (now.project.domain ?? "")) picture = null;
     $("#edit").close();
     render();

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abno525/abgen/internal/github"
 	"github.com/abno525/abgen/internal/gitsafe"
 )
 
@@ -22,8 +23,9 @@ type Git struct {
 	Repo       bool      `json:"repo"`
 	Branch     string    `json:"branch,omitempty"`
 	Remotes    int       `json:"remotes"`
-	Dirty      int       `json:"dirty"`    // changed or new files
-	Unpushed   int       `json:"unpushed"` // commits on this branch that are on no remote
+	GitHub     string    `json:"github,omitempty"` // its repo there, as OWNER/NAME
+	Dirty      int       `json:"dirty"`            // changed or new files
+	Unpushed   int       `json:"unpushed"`         // commits on this branch that are on no remote
 	OldestOut  time.Time `json:"oldestOut,omitzero"`
 	LastCommit time.Time `json:"lastCommit,omitzero"`
 	Leftover   []Branch  `json:"leftover,omitempty"`
@@ -119,6 +121,13 @@ func (g *Git) read(ctx context.Context, r *gitsafe.Repo) error {
 		return err
 	}
 	g.Remotes = len(remotes)
+	for _, name := range remotes {
+		if name == "origin" || len(remotes) == 1 {
+			if at, err := git(ctx, r, "config", "--get", "remote."+name+".url"); err == nil && len(at) == 1 {
+				g.GitHub = github.Repo(at[0])
+			}
+		}
+	}
 	if !commits {
 		return nil
 	}

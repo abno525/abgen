@@ -42,7 +42,15 @@ func panelAt(t *testing.T, home string) *panel {
 
 func podman(t *testing.T, ps string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "podman"), []byte("#!/bin/sh\necho '"+ps+"'\n"), 0o755); err != nil {
+	program(t, "podman", "echo '"+ps+"'\n")
+}
+
+// program puts a script in the place of a program. The one before may be running
+// right now, and Linux doesn't let anybody write into that.
+func program(t *testing.T, name, script string) {
+	t.Helper()
+	at := filepath.Join(os.Getenv("PATH"), name)
+	if err := errors.Join(os.WriteFile(at+".new", []byte("#!/bin/sh\n"+script), 0o755), os.Rename(at+".new", at)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -126,8 +134,8 @@ func TestChangeSettings(t *testing.T) {
 func TestWhileBusy(t *testing.T) {
 	p := newPanel(t)
 	goOn := filepath.Join(p.home, "go")
-	hangs := "#!/bin/sh\ncase $1 in stop) while [ ! -e " + goOn + " ]; do /bin/sleep 0.02; done;; *) echo '[]';; esac\n"
-	os.WriteFile(filepath.Join(os.Getenv("PATH"), "podman"), []byte(hangs), 0o755)
+	hangs := "case $1 in stop) while [ ! -e " + goOn + " ]; do /bin/sleep 0.02; done;; *) echo '[]';; esac\n"
+	program(t, "podman", hangs)
 	change := func(body, words string) {
 		t.Helper()
 		code, got := p.ask("PUT", "/api/settings", body)
@@ -153,7 +161,7 @@ func TestWhileBusy(t *testing.T) {
 	until("it stops for ever", func() bool { return !p.boxes.Busy() })
 
 	os.Remove(goOn)
-	os.WriteFile(filepath.Join(os.Getenv("PATH"), "git"), []byte("#!/bin/sh\nwhile [ ! -e "+goOn+" ]; do /bin/sleep 0.02; done; exit 1\n"), 0o755)
+	program(t, "git", "while [ ! -e "+goOn+" ]; do /bin/sleep 0.02; done; exit 1\n")
 	go p.ask("POST", "/api/projects", `{"name":"slow","idea":"x","template":"blank"}`)
 	until("nothing is created", p.maker.Busy)
 	change(`{"projects":"~/Code","domain":"example.org"}`, "being created")
