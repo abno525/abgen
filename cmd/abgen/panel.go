@@ -141,6 +141,7 @@ func (p *panel) work(s settings.Settings) {
 	boxes := &box.Boxes{Root: s.Projects, Data: p.own, Catalog: p.list, Keys: p.keys, Home: p.home}
 	far := &machines.Machines{File: filepath.Join(p.own, "ssh.json"), Config: p.ssh, Run: run, Home: p.home, Root: s.Projects, Inside: boxes}
 	p.boxes, p.machines = boxes, far
+	go boxes.List(p.ctx) // those that are still open need this panel for their memory
 	p.deployer = &deploy.Deployer{Root: s.Projects, Data: p.data, Links: s.Links, Store: p.store, Cloud: p.cloud, Boxes: boxes, Lookup: names.Lookup,
 		Site: func(ctx context.Context, url string) scan.Site { return scan.CheckSite(ctx, http.DefaultClient, url) }}
 	p.notes = &notify.Watcher{

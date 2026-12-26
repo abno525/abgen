@@ -2,13 +2,13 @@
 // right. The address after # says which one, so that Back and Reload work.
 "use strict";
 
-const KINDS = { claude: "Claude", omp: "omp · DeepSeek", shell: "Shell" };
-const SHORT = { claude: "Claude", omp: "omp", shell: "Shell" };
+const KINDS = { claude: "Claude", deepseek: "Claude · DeepSeek", shell: "Shell" };
+const THERE = { claude: "Claude", shell: "Shell" }; // on another machine. DeepSeek's key stays on this PC.
 const AGENT = { asking: "has a question for you", waiting: "is done: it's your turn", working: "is working" };
 const doing = (who, agent) => (AGENT[agent] ? `${who} ${AGENT[agent]}` : "Open");
 const notes = new Map(); // what to say instead of a project's workspace: { text, wait }
 let access = {}; // by project: the machines that its agents may use
-let work = new Map(), changes = 0, here = null, mine = false, tab = "claude", output = false, shown = "", misses = 0;
+let work = new Map(), changes = 0, here = null, mine = false, tab = "claude", misses = 0; // misses: how often in a row the open preview gave no answer
 
 const wanted = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch { return ""; } };
 const path = (n) => `/api/work/${encodeURIComponent(n)}`;
@@ -22,23 +22,16 @@ function go(n) {
   location.hash = n ? encodeURIComponent(n) : "";
 }
 
-// For a tab of its own, each preview has a host name: cookies of 127.0.0.1 go to
-// every port.
-function address(s) {
-  const n = s.name.toLowerCase();
-  return `http://${/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(n) ? n : "preview"}.localhost:${s.port}/`;
-}
-
 // The second Claude of a project is "claude-2". On another machine it has that
 // machine's name.
 function label(id) {
   const all = tabs(work.get(here)), t = all.find((x) => x.id === id);
   if (t?.machine) {
     const n = all.filter((x) => x.machine === t.machine && x.kind === t.kind).indexOf(t);
-    return (t.kind === "shell" ? "" : `${SHORT[t.kind]} · `) + t.machine + (n ? ` ${n + 1}` : "");
+    return (t.kind === "shell" ? "" : `${THERE[t.kind]} · `) + t.machine + (n ? ` ${n + 1}` : "");
   }
   const [kind, n] = (id ?? "").split("-");
-  return !(kind in KINDS) ? "" : n ? `${KINDS[kind].split(" ")[0]} ${n}` : KINDS[kind];
+  return !(kind in KINDS) ? "" : n ? `${KINDS[kind].split(" · ").at(-1)} ${n}` : KINDS[kind];
 }
 const tabs = (s) => s?.tabs ?? Object.keys(KINDS).map((id) => ({ id }));
 const working = (s) => tabs(s).filter((t) => t.agent === "working").map((t) => t.id);
@@ -79,9 +72,8 @@ async function poll() {
 // isn't interrupted: then the button lights up.
 function finished() {
   refresh(here); // it may have committed something
-  if (!$("#page iframe[sandbox]")) return;
   if ($("#page").contains(document.activeElement)) $("#reload").classList.add("fresh");
-  else reload();
+  else reload(...frames());
 }
 
 function dot(n) {
@@ -128,10 +120,7 @@ function enter() {
 
 function clear() {
   $("#term").replaceChildren();
-  $("#page").replaceChildren();
-  $("#reload").classList.remove("fresh");
-  shown = "";
-  output = false;
+  clearPreview();
 }
 
 // change opens or stops a project. By the time it's done, another one may be here.
@@ -262,7 +251,7 @@ function drawTabs(s) {
   drawTabs.last = now;
   const inside = $("#tabs").contains(document.activeElement);
   $("#tabs").replaceChildren(...all.map(({ id, agent, kind = id.split("-")[0] }) => {
-    const more = id.includes("-"), who = label(id).replace(" · DeepSeek", "");
+    const more = id.includes("-"), who = label(id).replace(KINDS.deepseek, "DeepSeek");
     return el("span", { className: "tab", role: "presentation", onauxclick: (ev) => { if (more && ev.button === 1) closeTab(id); } },
       el("button", { type: "button", role: "tab", ariaSelected: String(id === tab), onclick: () => pick(id) }, label(id),
         agent ? el("i", { className: `dot ${agent}`, title: doing(who, agent), ariaLabel: doing(who, agent), role: "img" }) : null),
@@ -313,7 +302,7 @@ function machineMenu(m) {
   const back = item(`‹ ${m.name}`, mainMenu);
   back.ariaLabel = `${m.name}: back to the menu`;
   fill(back, heading("A tab that runs there"),
-    ...Object.entries(SHORT).map(([kind, text]) => pickItem(text, () => add(kind, m.name))),
+    ...Object.entries(THERE).map(([kind, text]) => pickItem(text, () => add(kind, m.name))),
     heading(given?.left ? `${n}'s old key is still there` : given ? `${n}'s agents may use it` : `${n}'s agents can't use it`),
     given ? pickItem("Take that back", () => revoke(n, m.name)) : pickItem("Let them use it…", () => ask(n, m.name)),
     others.length ? heading("Others with a key for it") : null,
@@ -372,7 +361,7 @@ let asking = null;
 function ask(n, machine) {
   asking = { n, machine };
   $("#access-title").textContent = `Let ${n} use ${machine}?`;
-  $("#access-what").textContent = `Claude, omp and everything else in ${n}'s container can then do on ${machine} whatever your login there can.`;
+  $("#access-what").textContent = `The agents and everything else in ${n}'s container can then do on ${machine} whatever your login there can.`;
   $("#access-error").hidden = true;
   $("#access").showModal();
 }
@@ -452,23 +441,44 @@ function drawWork() {
   if (!ready) return;
   drawTabs(s);
 
-  // The site when it answers, the output of its server until then. In here it
-  // comes through the panel, so that a site which refuses frames shows too. One
-  // that is shown stays through a restart of its server.
-  const url = address(s), inside = `http://p${s.port}.abgen.localhost:${location.port}/`, up = s.up || (shown === inside && misses < 4);
-  const want = up && !output ? inside : `terminal.html?${new URLSearchParams({ name: here, tab: "preview" })}`;
-  $("#url").textContent = up ? url.slice(7, -1) : entries.find((e) => name(e) === here)?.project.kind === "site" ? "The preview isn't running yet" : "Output";
-  $("#tab").href = url;
-  $("#tab").hidden = $("#reload").hidden = $("#output").hidden = !up && !output;
-  $("#output").ariaPressed = String(output);
-  if (want !== shown) {
-    shown = want;
-    const f = frame(want, "Preview");
-    // It may do what a page does, except take the panel's place.
-    if (want === inside) f.sandbox = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-pointer-lock";
-    $("#page").replaceChildren(f);
-  }
+  drawPreview(s, e);
 }
+
+/* The line between the conversation and the preview. Close to an edge, it hides
+   that side. Until then each keeps enough width to work in: Claude's login even
+   wipes its address away where its question doesn't fit in one line. */
+
+const split = $("#split"), divider = $("#divider");
+function share(percent) {
+  const least = split.clientWidth ? Math.min(40, 34000 / split.clientWidth) : 0;
+  const p = percent < least / 2 ? 0 : percent > 100 - least / 2 ? 100 : Math.round(Math.max(least, Math.min(100 - least, percent)) * 10) / 10;
+  split.now = p;
+  split.style.setProperty("--left", `${p}fr`);
+  split.style.setProperty("--right", `${100 - p}fr`);
+  divider.ariaValueNow = String(Math.round(p));
+  localStorage.setItem("split", p);
+}
+share(Number(localStorage.getItem("split") ?? 50) || 0);
+divider.addEventListener("pointerdown", (ev) => {
+  if (ev.button) return;
+  ev.preventDefault();
+  divider.focus();
+  divider.setPointerCapture(ev.pointerId);
+  split.classList.add("moving");
+});
+divider.addEventListener("pointermove", (ev) => {
+  if (!divider.hasPointerCapture(ev.pointerId)) return;
+  const { left, width } = split.getBoundingClientRect();
+  share((ev.clientX - left) / width * 100);
+});
+divider.addEventListener("lostpointercapture", () => split.classList.remove("moving"));
+divider.addEventListener("dblclick", () => share(50));
+divider.addEventListener("keydown", (ev) => {
+  const step = { ArrowLeft: -4, ArrowRight: 4 }[ev.key], to = { Home: 0, End: 100, Enter: 50 }[ev.key];
+  if (!step && to === undefined) return;
+  ev.preventDefault();
+  share(to ?? (split.now === 0 ? 5 * step : split.now === 100 ? 100 + 5 * step : split.now + step));
+});
 
 // In a terminal, Tab belongs to its program. F6 calls this there.
 function leave() { ($("#tabs [aria-selected='true']") ?? $("#back")).focus(); }
@@ -481,14 +491,6 @@ addEventListener("keydown", (ev) => {
 $("#open").addEventListener("click", () => open(here));
 $("#back").addEventListener("click", () => go(""));
 $("#stop").addEventListener("click", () => stop(here));
-$("#output").addEventListener("click", () => { output = !output; drawWork(); });
-function reload() {
-  shown = "";
-  output = false;
-  $("#reload").classList.remove("fresh");
-  drawWork();
-}
-$("#reload").addEventListener("click", reload);
 addEventListener("hashchange", enter);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 

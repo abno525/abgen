@@ -66,11 +66,11 @@ type server struct {
 	running chan struct{} // closed when the scan that is under way ends
 	made    []scan.Entry  // since that scan began: it may have missed them
 	deleted []string      // since then, too: it may still have seen them
-	opened  []int         // the preview ports of the open projects, when last seen
+	opened  map[int]int   // the preview ports of the open projects, when last seen, and their gates
 }
 
 func Handler(parts Parts) http.Handler {
-	v, port := &server{Parts: parts}, parts.Port
+	v, port := &server{Parts: parts, opened: map[int]int{}}, parts.Port
 	// Opening a terminal is a GET, so guard doesn't look at its Origin.
 	v.upgrader.CheckOrigin = func(r *http.Request) bool { return ours(port, r) }
 	files, _ := fs.Sub(assets, "assets")
@@ -80,6 +80,8 @@ func Handler(parts Parts) http.Handler {
 	mux.HandleFunc("POST /api/scan", func(w http.ResponseWriter, r *http.Request) { v.reply(w, true) })
 	mux.HandleFunc("PUT /api/projects/{name}", v.save)
 	mux.HandleFunc("DELETE /api/projects/{name}", v.remove)
+	mux.HandleFunc("GET /api/environments", v.environments)
+	mux.HandleFunc("DELETE /api/environments/{name}", v.discard)
 	mux.HandleFunc("GET /api/names", v.names)
 	mux.HandleFunc("POST /api/projects", v.create)
 	mux.HandleFunc("POST /api/ideas", v.keep)
@@ -113,9 +115,11 @@ func Handler(parts Parts) http.Handler {
 	v.settings(mux)
 	panel := guard(port, mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if p := previewPort(r.Host, port); p != 0 && v.isOpen(p) {
-			preview(w, r, p)
-			return
+		if p, other := previewPort(r.Host, port); p != 0 {
+			if gate, open := v.isOpen(p); open {
+				preview(w, r, p, gate, other)
+				return
+			}
 		}
 		if at := hosts(port); r.Method == http.MethodGet && r.URL.Path == "/" && slices.Contains(at[1:], r.Host) {
 			http.Redirect(w, r, "http://"+at[0]+"/", http.StatusFound)

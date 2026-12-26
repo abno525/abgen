@@ -10,13 +10,18 @@ const term = new Terminal({
 });
 const fit = new FitAddon.FitAddon();
 term.loadAddon(fit);
+term.loadAddon(new WebLinksAddon.WebLinksAddon((_, url) => follow(url)));
 term.open(host);
 fit.fit();
-// xterm.js asks before it opens a link whose address isn't what it shows. Claude
-// Code's login is such a link, and Anthropic's own pages need no question.
-term.options.linkHandler = { activate: (_, url) => {
-  if (["https://claude.ai", "https://claude.com"].includes(new URL(url).origin) || confirm(`Open ${url}?`)) open(url, "_blank", "noopener");
-} };
+// A click on an address of the project shows it in the preview. Others open in a
+// tab of the browser. A link whose text isn't its address needs a question first,
+// except to Anthropic's own pages: Claude Code's login is such a link.
+function follow(url, hidden) {
+  if (!q.has("machine") && parent.visit?.(url)) return; // on another machine, localhost is that one
+  const known = !hidden || ["https://claude.ai", "https://claude.com"].includes(URL.parse(url)?.origin);
+  if (known || confirm(`Open ${url}?`)) open(url, "_blank", "noopener");
+}
+term.options.linkHandler = { activate: (_, url) => follow(url, true) };
 
 const enc = new TextEncoder();
 let plain = q.has("old"); // this tab's tmux doesn't know the sign before a paste, or there is none
@@ -89,7 +94,7 @@ term.attachCustomKeyEventHandler((ev) => {
     return false;
   }
   if (down && !["Control", "Shift", "Alt", "Meta"].includes(ev.key)) held = "";
-  // Shift+Enter is a new line for Claude and omp, as in other terminals.
+  // Shift+Enter is a new line for Claude Code, as in other terminals.
   if (ev.key !== "Enter" || !ev.shiftKey || kind === "shell") return true;
   if (ev.type === "keydown") send(enc.encode("\x1b\r"));
   ev.preventDefault();
@@ -132,7 +137,8 @@ document.addEventListener("paste", async (ev) => {
     say(`The picture can't be pasted: ${err.message}`);
   }
 }, true);
-new ResizeObserver(() => { if (host.offsetWidth && host.offsetHeight) fit.fit(); }).observe(host);
+let sized = 0; // while the owner drags the line beside it, the program inside needn't draw every step
+new ResizeObserver(() => { clearTimeout(sized); sized = setTimeout(() => { if (host.offsetWidth && host.offsetHeight) fit.fit(); }, 60); }).observe(host);
 addEventListener("focus", () => term.focus());
 if (document.hasFocus()) term.focus(); // the panel chose this tab before the page was there
 document.fonts.load('13px "abgen blocks"', "█").catch(() => {}).then(connect); // xterm.js measures each letter once

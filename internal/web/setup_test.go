@@ -27,7 +27,7 @@ func (f *fakeSetup) Plan(what string) setup.Plan {
 	return setup.Plan{Names: []string{"Git"}, Command: "sudo install " + what}
 }
 func (f *fakeSetup) Install(what string) error { return f.say("install", what) }
-func (f *fakeSetup) Job() setup.Job            { return setup.Job{What: "omp", Output: "half done"} }
+func (f *fakeSetup) Job() setup.Job            { return setup.Job{What: "claude", Output: "half done"} }
 func (f *fakeSetup) Connect() (setup.Login, error) {
 	return setup.Login{Code: "AB12-CD34"}, f.say("connect")
 }
@@ -65,9 +65,9 @@ func TestSettingsRoutes(t *testing.T) {
 		{"GET", "/api/settings", "", `{"projects":"~/Projects","domain":"","first":true}`, ""},
 		{"PUT", "/api/settings", `{"projects":"~/Code","domain":"example.org"}`, `{}`, "change ~/Code example.org"},
 		{"GET", "/api/setup/git", "", `{"state":"todo","note":"Hello.","next":"programs"}`, ""},
-		{"GET", "/api/setup/plan/omp", "", `{"names":["Git"],"command":"sudo install omp"}`, ""},
-		{"GET", "/api/setup/job", "", `{"what":"omp","output":"half done","ended":false}`, ""},
-		{"POST", "/api/setup/job", `{"what":"omp"}`, `{"what":"omp","output":"half done","ended":false}`, "install omp"},
+		{"GET", "/api/setup/plan/claude", "", `{"names":["Git"],"command":"sudo install claude"}`, ""},
+		{"GET", "/api/setup/job", "", `{"what":"claude","output":"half done","ended":false}`, ""},
+		{"POST", "/api/setup/job", `{"what":"claude"}`, `{"what":"claude","output":"half done","ended":false}`, "install claude"},
 		{"POST", "/api/setup/github/login", `{}`, `{"code":"AB12-CD34","address":"","ended":false}`, "connect"},
 		{"GET", "/api/setup/github/login", "", `{"code":"AB12-CD34","address":"","ended":true}`, ""},
 		{"DELETE", "/api/setup/github/login", "", `{}`, "cancel"},
@@ -87,7 +87,7 @@ func TestSettingsRoutes(t *testing.T) {
 		t.Errorf("no such part: %d", r.Code)
 	}
 	f.err, start.err = errors.New("no way"), errors.New("no way")
-	for path, body := range map[string]string{"POST /api/setup/job": `{"what":"omp"}`, "POST /api/setup/github/login": `{}`, "PUT /api/setup/git/who": `{}`,
+	for path, body := range map[string]string{"POST /api/setup/job": `{"what":"claude"}`, "POST /api/setup/github/login": `{}`, "PUT /api/setup/git/who": `{}`,
 		"PUT /api/setup/keys/deepseek": `{}`, "DELETE /api/setup/keys/deepseek": "", "PUT /api/setup/start": `{"on":false}`, "PUT /api/settings": `{}`} {
 		method, path, _ := strings.Cut(path, " ")
 		if r := ask(h, method, path, body, nil); r.Code < 400 || !strings.Contains(r.Body.String(), "no way") {

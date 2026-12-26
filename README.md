@@ -2,7 +2,8 @@
 
 One place to start, build and see your projects: a panel at
 <http://abgen.localhost:7490/>, only on this PC. Each open project has a
-container of its own, with Claude Code, omp (DeepSeek), a shell and a preview.
+container of its own, with Claude Code, on your subscription or with DeepSeek, a
+shell and a preview.
 For papers and notes, the preview is the PDF, typeset again while you write.
 
 The containers protect your other files from an agent's mistakes, not from hostile
@@ -57,7 +58,7 @@ without.
 | Needed | Git, Podman, Claude Code | Claude Code works on your Claude subscription. It asks you to log in once in each project |
 | When you want them | GitHub | backs up projects in private repos |
 | | Cloudflare | puts projects online |
-| | DeepSeek | for omp, the second agent |
+| | DeepSeek | a second Claude Code, which works with DeepSeek's models on your key there. It asks before it does something: Claude Code's auto mode works only with Claude's own models |
 
 You can change or remove a key there. Removing only deletes it from this PC: the
 same question has a link to where you can end the key itself.
@@ -71,6 +72,38 @@ and abgen reads the others when it starts:
 | `domain` | New sites get an address below it, such as `name.example.org`. Without it, they get a free one at `workers.dev` |
 | `catalog` | The folder with the list, if you want it somewhere else than in `~/.local/share/abgen` |
 | `links` | Only if the page at your domain shows links from a KV namespace at Cloudflare: its ID. The key `links` in it has a list like `[{"title": "…", "url": "…"}]`, and abgen can add projects to it |
+
+## The preview
+
+It shows what answers on the project's port in its container. abgen starts that
+itself for sites, papers and notes. For anything else, such as a Go program with
+a page, ask Claude to show it: it has the command `preview` for that, which also
+starts it again the next time you open the project.
+
+- Back, Forward and an address field are above it.
+- A click or Ctrl+click on one of the project's addresses in a terminal opens it
+  there. Other addresses open in a tab of your browser.
+- **+** above it opens another page beside the first, in a tab: a second PDF, or
+  another page of the site. Ctrl+click on a link in the preview does that, too.
+- If the project runs more than one server, write the other one's address there,
+  such as `localhost:3000`, or click it in a terminal.
+- Drag the line between the two sides to give one more room, or all of it. A
+  double-click makes two halves again.
+- The project's own port is in `$PORT` in its container. Only that one has an
+  address that works outside the panel, too.
+
+## Memory
+
+If your own Claude Code remembers with
+[Hindsight](https://github.com/vectorize-io/hindsight), so do the agents in the
+containers. All agents of a project share one memory: the one that your Claude
+Code has of that project when you start it in its folder. They can't reach those
+of other projects. Without Hindsight on this PC, there is none.
+
+What an agent writes there comes back later, also to your own Claude Code
+outside. To leave a project out, switch it off in `~/.hindsight/coding-agent.json`:
+`"banks": {"coding-agent::NAME": {"disabled": true}}`. It counts when the project
+is opened the next time.
 
 ## What the dots mean
 
@@ -90,7 +123,12 @@ bottom of the list switches that off.
 "Delete" is beside "Edit". It asks first, and then moves the project's folder,
 its conversations and its entry in the list to your desktop's trash. To undo it,
 restore all three from there. What was downloaded for it is deleted. What is on
-GitHub or online stays.
+GitHub or online stays, and so does its memory in Hindsight.
+
+To make room, or to start afresh, you can also remove only a project's
+environment: its container, what the agents installed there, Claude's login and
+the downloads. The project's folder stays, and its conversations too if you want.
+"Environments" in the settings lists all of them with their sizes.
 
 ## Where things are
 

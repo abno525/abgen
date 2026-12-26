@@ -287,7 +287,8 @@ function drawDelete(e) {
     may.length ? text(`Its ${may.length === 1 ? "key" : "keys"} for ${and(may)} will be taken back first.`) : null,
     g.remotes ? text("What you pushed stays on GitHub.", "dim") : null,
     live && el("p", { className: "dim" }, `${p.domain} stays online${linkTo(p.domain) ? `, and so does its link on ${cloud.front}` : ""}. To end that, delete its Worker `, el("a", { href: DASHBOARD, target: "_blank", rel: "noreferrer", textContent: "at Cloudflare" }), "."),
-  ], "", shut("deleting"), button("Delete", () => remove(n), { className: "bad" }));
+  ], "", e.state.exists ? button("Only its environment…", () => { $("#deleting").close(); askDiscard({ name: n }); }, { className: "side" }) : null,
+  shut("deleting"), button("Delete", () => remove(n), { className: "bad" }));
 }
 
 async function remove(n) {

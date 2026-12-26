@@ -1,15 +1,20 @@
 package web
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,6 +31,7 @@ type fakeBoxes struct {
 	script string
 	err    error
 	open   map[string]int
+	gate   int // of all of them
 	cmd    *exec.Cmd
 	began  []string
 	tabs   []string // what happened to them
@@ -101,6 +107,13 @@ func (f *fakeBoxes) Remove(ctx context.Context, name string, away func(string) e
 	return errors.Join(f.err, short(ctx), away("folder of "+name))
 }
 
+func (f *fakeBoxes) Environments(context.Context) ([]box.Environment, error) {
+	return []box.Environment{{Name: "zeta", Home: 5}}, f.err
+}
+func (f *fakeBoxes) Discard(ctx context.Context, name string, keep bool, away func(string) error) error {
+	return errors.Join(f.err, short(ctx), away(fmt.Sprintf("home of %s %v", name, keep)))
+}
+
 func (f *fakeBoxes) Open(ctx context.Context, name string, port int) error {
 	if ctx.Done() != nil {
 		return errors.New("a closed tab would cut this short")
@@ -116,7 +129,7 @@ func (f *fakeBoxes) Stop(_ context.Context, name string) error { delete(f.open, 
 func (f *fakeBoxes) List(context.Context) ([]box.State, error) {
 	out := []box.State{}
 	for n, p := range f.open {
-		out = append(out, box.State{Name: n, Port: p, Tabs: []box.Tab{{ID: "claude", Agent: "working"}}})
+		out = append(out, box.State{Name: n, Port: p, Gate: f.gate, Tabs: []box.Tab{{ID: "claude", Agent: "working"}}})
 	}
 	return out, f.err
 }
@@ -311,12 +324,12 @@ func TestTerminalEnds(t *testing.T) {
 		want string
 	}{
 		"another window": {&fakeBoxes{script: "exit 0"}, `"end":`},
-		"no key":         {&fakeBoxes{err: box.NoKey{Tab: "omp", File: "/x/deepseek-key"}}, "Settings"},
+		"no key":         {&fakeBoxes{err: box.NoKey{Tab: "deepseek", File: "/x/deepseek-key"}}, "Settings"},
 		"not open":       {&fakeBoxes{err: errors.New("zeta isn't open")}, "zeta isn't open"},
 		"cut off":        {&fakeBoxes{script: "echo bye; exit 137"}, "bye"},
 	} {
 		h, _ := setupWork(t, c.f)
-		conn, _, err := dial(t, h, "/api/work/zeta/omp", "http://127.0.0.1:7490")
+		conn, _, err := dial(t, h, "/api/work/zeta/deepseek", "http://127.0.0.1:7490")
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -407,7 +420,10 @@ func TestPreview(t *testing.T) {
 	if got := strings.Join(w.Header().Values("Content-Security-Policy"), " | "); got != "default-src 'self'; img-src * | script-src 'self'" || w.Header().Get("X-Frame-Options") != "" {
 		t.Errorf("rules left: %q %v", got, w.Header())
 	}
-	for _, other := range []string{"p1.abgen.localhost:7490", strings.Replace(host, ".abgen", "", 1), "p" + host, "p0" + host[1:], strings.Replace(host, "7490", "80", 1), host + ".example.com", "zeta.abgen.localhost:7490"} {
+	if w := ask(h, "GET", "/", "", func(r *http.Request) { r.Host = host; r.Header.Set("Sec-Fetch-Dest", "iframe") }); !slices.Contains(w.Header().Values("Content-Security-Policy"), jail) {
+		t.Errorf("beside a conversation, it could take the panel's place: %q", w.Header())
+	}
+	for _, other := range []string{"p1.abgen.localhost:7490", strings.Replace(host, ".abgen", "", 1), "p" + host, "p0" + host[1:], strings.Replace(host, "7490", "80", 1), host + ".example.com", strings.Replace(host, ".", "-0.", 1), strings.Replace(host, ".", "-.", 1), strings.Replace(host, ".", "-1-2.", 1), "p1-" + host[1:], "zeta.abgen.localhost:7490"} {
 		if w := get(other, "/"); w.Code != 403 {
 			t.Errorf("%s: %d", other, w.Code)
 		}
@@ -421,6 +437,187 @@ func TestPreview(t *testing.T) {
 	press(h, "GET", "/api/work")
 	if w := get(host, "/"); w.Code != 403 {
 		t.Errorf("after stopping: %d", w.Code)
+	}
+}
+
+// Another server in the container shows, too: through the container's gate.
+func TestOtherPorts(t *testing.T) {
+	t.Parallel()
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live" {
+			if c, err := up.Upgrade(w, r, nil); err == nil {
+				c.WriteMessage(websocket.TextMessage, []byte("changed"))
+				c.Close()
+			}
+			return
+		}
+		fmt.Fprint(w, "from ", r.Host, r.URL)
+	}))
+	defer site.Close()
+	port := site.Listener.Addr().(*net.TCPAddr).Port
+	gate, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	go func() { // it does what image/gate does
+		for {
+			c, err := gate.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				in := bufio.NewReader(c)
+				if line, _ := in.ReadString('\n'); line != fmt.Sprintf("%d\n", port) {
+					c.Write([]byte("-"))
+					return
+				}
+				to, err := net.Dial("tcp", site.Listener.Addr().String())
+				if err != nil {
+					return
+				}
+				defer to.Close()
+				c.Write([]byte("+"))
+				go io.Copy(to, in)
+				io.Copy(c, to)
+			}()
+		}
+	}()
+	f := &fakeBoxes{open: map[string]int{"zeta": 7501}, gate: gate.Addr().(*net.TCPAddr).Port}
+	h, _ := setupWork(t, f)
+	get := func(host string) *httptest.ResponseRecorder {
+		return ask(h, "GET", "/a?b", "", func(r *http.Request) { r.Host = host; r.Header.Set("Sec-Fetch-Dest", "iframe") })
+	}
+	host := fmt.Sprintf("p7501-%d.abgen.localhost:7490", port)
+	if w := get(host); w.Code != 403 {
+		t.Errorf("a project that nobody opened: %d", w.Code)
+	}
+	press(h, "GET", "/api/work")
+	if w := get(host); w.Code != 200 || w.Body.String() != "from "+host+"/a?b" {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if w := get(strings.Replace(host, "p7501", "p7502", 1)); w.Code != 403 {
+		t.Errorf("by the port of another project: %d", w.Code)
+	}
+	if w := get("p7501-1.abgen.localhost:7490"); w.Code != 502 || !strings.Contains(w.Body.String(), "Nothing listens on port 1 ") || w.Header().Get("Refresh") == "" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Errorf("%d %s %v", w.Code, w.Body, w.Header())
+	}
+	c, _, err := dialHost(t, h, host, "/live", "http://"+host)
+	if err != nil {
+		t.Fatal("live reload:", err)
+	}
+	until(t, c, "changed")
+	f.gate = 0
+	press(h, "GET", "/api/work")
+	if w := get(host); w.Code != 502 || !strings.Contains(w.Body.String(), "Stop it and open it again") {
+		t.Errorf("from before there were gates: %d %s", w.Code, w.Body)
+	}
+}
+
+// The panel can go back in a preview only with the help of a script in its pages.
+func TestGuide(t *testing.T) {
+	t.Parallel()
+	var page, policy, kind string
+	how := "" // the server sends it
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", kind)
+		if policy != "" {
+			w.Header().Set("Content-Security-Policy", policy)
+		}
+		if strings.Contains(r.Header.Get("Accept-Encoding"), "br") {
+			w.Header().Set("Content-Encoding", "br") // which Go can't unpack
+		} else if how == "whole" {
+			io.WriteString(w, strings.ReplaceAll(page, "|", "")) // and says how long it is
+			return
+		} else if how == "zipped" {
+			w.Header().Set("Content-Encoding", "gzip")
+			z := gzip.NewWriter(w)
+			defer z.Close()
+			io.WriteString(z, strings.ReplaceAll(page, "|", ""))
+			return
+		}
+		for part := range strings.SplitSeq(page, "|") { // it comes in pieces
+			io.WriteString(w, part)
+			w.(http.Flusher).Flush()
+		}
+	}))
+	defer site.Close()
+	port := site.Listener.Addr().(*net.TCPAddr).Port
+	h, _ := setupWork(t, &fakeBoxes{open: map[string]int{"zeta": port}})
+	press(h, "GET", "/api/work")
+	host := fmt.Sprintf("p%d.abgen.localhost:7490", port)
+	get := func(path, dest string) (string, string) {
+		w := ask(h, "GET", path, "", func(r *http.Request) {
+			r.Host = host
+			r.Header.Set("Sec-Fetch-Dest", dest)
+			r.Header.Set("Accept-Encoding", "gzip, br")
+		})
+		if n := w.Header().Get("Content-Length"); n != "" && n != strconv.Itoa(w.Body.Len()) {
+			t.Errorf("%s: %d bytes, and it says %s", path, w.Body.Len(), n)
+		}
+		rules := w.Header().Values("Content-Security-Policy")
+		if left := slices.DeleteFunc(slices.Clone(rules), func(s string) bool { return s == jail }); (len(left) < len(rules)) != (dest == "iframe" && kind != "application/pdf") {
+			t.Errorf("%s as %s for %s: %q", path, kind, dest, rules)
+		} else {
+			rules = left
+		}
+		return w.Body.String(), strings.Join(rules, " | ")
+	}
+	if s, _ := get("/.abgen/guide.js", "script"); !strings.Contains(s, "canGoBack") {
+		t.Errorf("the script: %q", s)
+	}
+	nonce := regexp.MustCompile(`nonce(="|-)[A-Z2-7]+`)
+	const tag = `<script src="/.abgen/guide.js" nonce="N"></script>`
+	kind = "text/html; charset=utf-8"
+	for in, want := range map[string]string{
+		"<!DOCTYPE html>\n<html lang=pl><head>":  "<!DOCTYPE html>" + tag + "\n<html lang=pl><head>",
+		"<!-- a > b --> \n<!do|ctype ht|ml><p>x": "<!-- a > b --> \n<!do|ctype ht|ml>" + tag + "<p>x",
+		"\uFEFF<!doctype html>x":                 "\uFEFF<!doctype html>" + tag + "x",
+		"<p>a|b</p><!doctype html>":              tag + "<p>a|b</p><!doctype html>",
+		"":                                       "",
+		"<!-- never closed":                      tag + "<!-- never closed",
+	} {
+		page = in
+		for _, how = range []string{"whole", "zipped", "in pieces"} {
+			if got, _ := get("/", "iframe"); nonce.ReplaceAllString(got, "nonce${1}N") != strings.ReplaceAll(want, "|", "") {
+				t.Errorf("%q\n got %q\nwant %q", in, got, want)
+			}
+		}
+	}
+	page = "<!doctype html><script>"
+	if s, _ := get("/", "document"); strings.Contains(s, "guide") {
+		t.Error("in a tab of its own, the page isn't as it is")
+	}
+	kind = "text/plain"
+	if s, _ := get("/", "iframe"); s != page {
+		t.Errorf("not a page: %q", s)
+	}
+	kind = "application/pdf" // browsers show none in a jail
+	if s, rules := get("/", "iframe"); s != page || rules != "" {
+		t.Errorf("a PDF: %q %q", s, rules)
+	}
+	kind = "text/html"
+	src := "http://" + host + "/.abgen/guide.js"
+	for in, want := range map[string]string{
+		"":                                      "",
+		"img-src *":                             "img-src *",
+		"default-src 'none'; img-src *":         "default-src 'none'; img-src *; script-src " + src,
+		"default-src 'self' x.org":              "default-src 'self' x.org; script-src 'self' x.org " + src,
+		"Script-Src 'none'; default-src *":      "script-src " + src + "; default-src *",
+		"script-src 'self' 'unsafe-inline'":     "script-src 'self' 'unsafe-inline' " + src,
+		"script-src a; script-src-elem b":       "script-src a; script-src-elem b " + src,
+		"script-src 'nonce-X' 'strict-dynamic'": "script-src 'nonce-N' 'strict-dynamic' 'nonce-N'",
+	} {
+		policy = in
+		s, got := get("/", "iframe")
+		if nonce.ReplaceAllString(got, "nonce${1}N") != want {
+			t.Errorf("%q\n got %q\nwant %q", in, got, want)
+		}
+		if n := nonce.FindString(s); strings.Contains(in, "dynamic") && !strings.Contains(got, strings.Replace(n, `="`, "-", 1)) {
+			t.Errorf("another nonce than in the page: %s, %s", n, got)
+		}
 	}
 }
 

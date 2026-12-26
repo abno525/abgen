@@ -368,6 +368,14 @@ func TestScriptsShareNames(t *testing.T) {
 		}
 		all = append(all, b...)
 	}
+	// Of two functions with one name, the browser silently takes the later one.
+	seen := map[string]bool{}
+	for _, f := range regexp.MustCompile(`(?m)^(?:async )?function (\w+)`).FindAllSubmatch(all, -1) {
+		if seen[string(f[1])] {
+			t.Errorf("there are two functions %s", f[1])
+		}
+		seen[string(f[1])] = true
+	}
 	file := filepath.Join(t.TempDir(), "all.js")
 	if err := os.WriteFile(file, all, 0o600); err != nil {
 		t.Fatal(err)

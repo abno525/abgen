@@ -156,13 +156,12 @@ func (s *Setup) Job() Job {
 	return j
 }
 
-// installers are the ones that Claude Code and omp document.
+// installers are the ones that their makers document.
 var installers = map[string]string{
 	"claude": "curl -fsSL https://claude.ai/install.sh | bash",
-	"omp":    "curl -fsSL https://omp.sh/install | sh",
 }
 
-// Install begins to install "claude", "omp" or all "programs" that are missing.
+// Install begins to install "claude" or all "programs" that are missing.
 func (s *Setup) Install(what string) error {
 	var cmd *exec.Cmd
 	var check func() error

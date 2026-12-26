@@ -89,7 +89,7 @@ func (p *pc) is(part, state, next, words string) Part {
 
 func TestNothingIsThere(t *testing.T) {
 	p := newPC(t)
-	for part, next := range map[string]string{"git": "programs", "podman": "programs", "claude": "programs", "github": "programs", "cloudflare": "cloudflare", "deepseek": "programs"} {
+	for part, next := range map[string]string{"git": "programs", "podman": "programs", "claude": "programs", "github": "programs", "cloudflare": "cloudflare", "deepseek": "key"} {
 		got := p.is(part, "todo", next, "")
 		if want := slices.Contains([]string{"git", "podman", "claude"}, part); got.Needed != want || got.Key || got.Note == "" {
 			t.Errorf("%s: %+v", part, got)
@@ -228,7 +228,6 @@ func TestDeepSeek(t *testing.T) {
 	}))
 	defer s.Close()
 	p.DeepSeek = s.URL
-	p.file(filepath.Join(p.Home, ".local/bin/omp"), "#!/bin/sh\n", 0o755)
 	p.is("deepseek", "todo", "key", "")
 	for _, wrong := range []string{"", "right", "sk-wrong", "sk-two words", "sk-r\u00fcght"} {
 		if err := p.Keep(ctx, "deepseek", wrong); err == nil {
@@ -242,7 +241,7 @@ func TestDeepSeek(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(p.Keys, "deepseek-key")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("others can read it: %v %v", fi, err)
 	}
-	if got := p.is("deepseek", "ready", "key", "omp"); !got.Key {
+	if got := p.is("deepseek", "ready", "key", "second Claude Code"); !got.Key {
 		t.Errorf("%+v", got)
 	}
 	p.file(filepath.Join(p.Keys, "deepseek-key"), "sk-old\n", 0o600)
@@ -337,10 +336,8 @@ func TestInstallPrograms(t *testing.T) {
 func TestCurlFirst(t *testing.T) {
 	p := newPC(t)
 	p.is("claude", "todo", "programs", "curl")
-	p.is("deepseek", "todo", "programs", "curl")
 	p.has("curl", "")
 	p.is("claude", "todo", "claude", "")
-	p.is("deepseek", "todo", "omp", "")
 }
 
 func TestIDs(t *testing.T) {
@@ -382,30 +379,26 @@ func TestIDs(t *testing.T) {
 	}
 }
 
-func TestInstallAgents(t *testing.T) {
-	for what, c := range map[string]struct{ address, program string }{
-		"claude": {"https://claude.ai/install.sh", "claude"},
-		"omp":    {"https://omp.sh/install", "omp"},
-	} {
-		p := newPC(t)
-		p.has("curl", "echo no network >&2; exit 6")
-		p.Install(what)
-		if j := p.wait(); !strings.Contains(j.Error, "exit status 6") || !strings.Contains(j.Output, "no network") {
-			t.Errorf("%s: a failed download: %+v", what, j)
-		}
-		p.has("curl", `for a; do u=$a; done; echo "echo from $u; mkdir -p $HOME/.local/bin; echo x >$HOME/.local/bin/`+c.program+`; chmod +x $HOME/.local/bin/`+c.program+`"`)
-		if got := p.Plan(what); len(got.Names) != 1 || !strings.HasPrefix(got.Command, "curl -fsSL "+c.address+" | ") {
-			t.Errorf("%s: the owner sees %+v", what, got)
-		}
-		if err := p.Install(what); err != nil {
-			t.Fatal(err)
-		}
-		if j := p.wait(); j.Error != "" || !strings.Contains(j.Output, "from "+c.address) {
-			t.Errorf("%s: %+v", what, j)
-		}
-		if err := p.Install(what); err == nil {
-			t.Errorf("%s is there already", what)
-		}
+func TestInstallClaude(t *testing.T) {
+	p := newPC(t)
+	p.has("curl", "echo no network >&2; exit 6")
+	p.Install("claude")
+	if j := p.wait(); !strings.Contains(j.Error, "exit status 6") || !strings.Contains(j.Output, "no network") {
+		t.Errorf("a failed download: %+v", j)
+	}
+	p.has("curl", `for a; do u=$a; done; echo "echo from $u; mkdir -p $HOME/.local/bin; echo x >$HOME/.local/bin/claude; chmod +x $HOME/.local/bin/claude"`)
+	const address = "https://claude.ai/install.sh"
+	if got := p.Plan("claude"); len(got.Names) != 1 || !strings.HasPrefix(got.Command, "curl -fsSL "+address+" | ") {
+		t.Errorf("the owner sees %+v", got)
+	}
+	if err := p.Install("claude"); err != nil {
+		t.Fatal(err)
+	}
+	if j := p.wait(); j.Error != "" || !strings.Contains(j.Output, "from "+address) {
+		t.Errorf("%+v", j)
+	}
+	if err := p.Install("claude"); err == nil {
+		t.Error("it is there already")
 	}
 }
 
@@ -415,7 +408,7 @@ func TestOneInstallAtATime(t *testing.T) {
 	if err := p.Install("claude"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Install("omp"); err == nil {
+	if err := p.Install("programs"); err == nil || !strings.Contains(err.Error(), "already") {
 		t.Error("two at once")
 	}
 	if j := p.wait(); !strings.Contains(j.Error, "claude") {

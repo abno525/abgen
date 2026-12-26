@@ -15,6 +15,30 @@ import (
 	"github.com/abno525/abgen/internal/scan"
 )
 
+func TestEnvironmentRoutes(t *testing.T) {
+	t.Parallel()
+	boxes, online, went := &fakeBoxes{}, &fakeOnline{}, ""
+	h := Handler(Parts{Port: 7490, Boxes: boxes, Deployer: online, Away: func(path string) error { went = path; return nil }})
+	if w := ask(h, "GET", "/api/environments", "", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"zeta"`) {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	for body, want := range map[string]string{`{"keep":true}`: "home of zeta true", `{"keep":false}`: "home of zeta false"} {
+		if w := ask(h, "DELETE", "/api/environments/zeta", body, nil); w.Code != 200 || went != want {
+			t.Errorf("%s: %d %s, %q", body, w.Code, w.Body, went)
+		}
+	}
+	went, online.job = "", &deploy.Job{}
+	if w := ask(h, "DELETE", "/api/environments/zeta", "{}", nil); w.Code != 409 || went != "" {
+		t.Errorf("while its tests run in there: %d %q", w.Code, went)
+	}
+	online.job, boxes.err = nil, errors.New("podman is broken")
+	for _, method := range []string{"GET", "DELETE"} {
+		if w := ask(h, method, strings.TrimSuffix("/api/environments/zeta", strings.Repeat("/zeta", len(method)%2)), "{}", nil); w.Code != 502 || !strings.Contains(w.Body.String(), "podman is broken") {
+			t.Errorf("%s: %d %s", method, w.Code, w.Body)
+		}
+	}
+}
+
 func TestRemove(t *testing.T) {
 	t.Parallel()
 	s, err := catalog.Open(t.TempDir())

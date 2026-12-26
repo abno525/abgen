@@ -35,4 +35,4 @@ COPY tmux.conf /etc/tmux.conf
 COPY hosts /etc/hosts
 COPY --chmod=755 documents /usr/local/lib/documents
 RUN ln -s ../lib/documents/documents.py /usr/local/bin/documents
-COPY --chmod=755 session /usr/local/bin/session
+COPY --chmod=755 gate preview session /usr/local/bin/

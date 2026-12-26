@@ -26,12 +26,13 @@ type Tab struct {
 	Agent string `json:"agent,omitempty"` // one of agents, or not known
 
 	Machine string `json:"machine,omitempty"` // if it runs on another one
-	Kind    string `json:"kind,omitempty"`    // there: "claude", "omp" or "shell"
+	Kind    string `json:"kind,omitempty"`    // there: "claude" or "shell"
 }
 
 // kinds are the tabs that every project has. There can be more of each: the
-// second Claude is "claude-2". The preview's server is a tab too, but only one.
-var kinds = []string{"claude", "omp", "shell"}
+// second Claude is "claude-2". "deepseek" is a Claude Code too, but DeepSeek's
+// models answer it. The preview's server is a tab as well, but only one.
+var kinds = []string{"claude", "deepseek", "shell"}
 
 const most = 9 // tabs of one kind
 
@@ -41,7 +42,7 @@ const tabsDir = ".abgen/tabs"
 
 // Claude Code asks for its login by itself. A token that the owner made with
 // "claude setup-token" spares them that.
-var keyFiles = map[string]string{"claude": "claude-token", "omp": "deepseek-key"}
+var keyFiles = map[string]string{"claude": "claude-token", "deepseek": "deepseek-key"}
 
 // NoKey says that a tab's agent needs a key first.
 type NoKey struct{ Tab, File string }
@@ -123,7 +124,7 @@ var agents = []string{"asking", "waiting", "working"}
 // IsAgent: the word is one of what an agent can be doing.
 func IsAgent(word string) bool { return slices.Contains(agents, word) }
 
-// agent reads the word that Claude's hooks or omp's extension left.
+// agent reads the word that Claude Code's hooks left.
 func agent(root *os.Root, tab string) string {
 	if root == nil {
 		return ""

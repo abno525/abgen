@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+"""gate lets the panel reach every server in the container, not only the one on
+$PORT. A connection first says a port, as in "3000\\n". It gets "+" back, and is a
+connection to that port from then on. With "-", nothing listens there."""
+
+import asyncio
+import sys
+
+
+async def copy(source, to):
+    try:
+        while part := await source.read(1 << 16):
+            to.write(part)
+            await to.drain()
+        to.write_eof()
+    except OSError:
+        to.close()
+
+
+async def guest(reader, writer):
+    try:
+        port = int(await asyncio.wait_for(reader.readline(), 10))
+        for host in ("127.0.0.1", "::1"):
+            try:
+                inside = await asyncio.open_connection(host, port)
+                break
+            except OSError:
+                continue
+        else:
+            writer.write(b"-")
+            return
+        writer.write(b"+")
+        try:
+            await asyncio.gather(copy(reader, inside[1]), copy(inside[0], writer))
+        finally:
+            inside[1].close()
+    except (OSError, ValueError, OverflowError, TimeoutError):
+        pass  # not the panel, or it is gone
+    finally:
+        writer.close()
+
+
+async def main():
+    server = await asyncio.start_server(guest, "127.0.0.1", int(sys.argv[1]))
+    async with server:
+        await server.serve_forever()
+
+
+asyncio.run(main())

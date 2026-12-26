@@ -6,7 +6,7 @@
 const PARTS = { git: "Git", podman: "Podman", claude: "Claude Code", github: "GitHub", cloudflare: "Cloudflare", deepseek: "DeepSeek" };
 const NEEDED = ["git", "podman", "claude"];
 const NEXT = {
-  programs: ["Install…", () => install("programs")], ids: ["Allow…", () => install("ids")], claude: ["Install…", () => install("claude")], omp: ["Install…", () => install("omp")],
+  programs: ["Install…", () => install("programs")], ids: ["Allow…", () => install("ids")], claude: ["Install…", () => install("claude")],
   identity: ["Set…", askIdentity], github: ["Connect…", connectGitHub],
   cloudflare: ["Connect…", () => askToken(() => lookAt("cloudflare"))], key: ["Add key…", askKey],
 };
@@ -14,7 +14,7 @@ const NEXT = {
 const KEYS = {
   claude: ["https://claude.ai/settings/claude-code", "Each project then asks you to log in once. A Claude that runs now goes on."],
   cloudflare: ["https://dash.cloudflare.com/profile/api-tokens", "Nothing can be deployed until you connect again. What is online stays online."],
-  deepseek: ["https://platform.deepseek.com/api_keys", "No omp can start here until you add a key again. Those that run now go on."],
+  deepseek: ["https://platform.deepseek.com/api_keys", "No Claude Code with DeepSeek can start here until you add a key again. Those that run now go on."],
 };
 const parts = {}, tries = {}; // by part: what the server said, and how often it was asked
 let job = null, atLogin = null, welcome = false;
@@ -88,7 +88,8 @@ function drawSettings() {
     el("h3", { textContent: "When you want them" }), el("ul", { className: "parts" }, ...Object.keys(PARTS).filter((id) => !NEEDED.includes(id)).map(row)),
     el("h3", { textContent: "Your projects" }), el("ul", { className: "parts" },
       mine("folder", "Folder", yours ? `They are in ${yours.projects}.` : "Looking…", "Change…", askFolder),
-      mine("domain", "Domain", !yours ? "Looking…" : yours.domain ? `New sites get an address like name.${yours.domain}.` : "None. New sites get a free address from Cloudflare.", yours?.domain ? "Change…" : "Set…", askDomain)),
+      mine("domain", "Domain", !yours ? "Looking…" : yours.domain ? `New sites get an address like name.${yours.domain}.` : "None. New sites get a free address from Cloudflare.", yours?.domain ? "Change…" : "Set…", askDomain),
+      mine("environments", "Environments", "Containers, conversations, logins and downloads.", "Show…", showEnvironments)),
     start, el("p", { className: "made" }, el("a", { href: "licenses.txt", target: "_blank", textContent: "What abgen is made of" })),
   ].filter(Boolean));
   if (at) (box.querySelector(`[data-id="${at}"]`) ?? $("#settings .away")).focus({ preventScroll: true });
@@ -116,6 +117,7 @@ function begin(kind, main) {
   return dialogue = { kind };
 }
 $("#setting").addEventListener("close", () => {
+  if ($("#setting").open) return; // the next one opened before this event came
   if (dialogue?.kind === "github" && dialogue.waits) api("DELETE", "/api/setup/github/login").catch(() => {});
   dialogue = mainAction = null;
 });
@@ -148,7 +150,6 @@ const INSTALLS = {
   programs: ["Install programs", "abgen runs this. Your desktop asks for your password first."],
   ids: ["Let your user run containers", "abgen runs this. It gives your user a range of ids that only containers use. Your desktop asks for your password first."],
   claude: ["Install Claude Code", "abgen runs Anthropic's installer. It puts Claude Code into your home folder."],
-  omp: ["Install omp", "omp is a second agent, which works with DeepSeek. abgen runs its makers' installer, which puts it into your home folder."],
 };
 
 async function install(what) {
@@ -310,6 +311,52 @@ function askDomain() {
   domain.lastChild.select();
 }
 
+/* Environments: what abgen keeps for a project outside its folder. */
+
+const amount = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.ceil(n / 1e6)} MB`);
+
+async function showEnvironments() {
+  const a = begin("environments", null), title = "Environments";
+  small(title, [text("Looking…", "dim")], "", shut("setting", "Close"));
+  let all;
+  try {
+    all = await api("GET", "/api/environments") ?? [];
+  } catch (err) {
+    if (dialogue === a) complain("setting", err.message);
+    return;
+  }
+  if (dialogue !== a) return;
+  const sum = all.reduce((n, e) => n + e.home + e.downloads, 0);
+  small(title, [
+    text(all.length ? `Each project that you opened has one: a home folder with conversations, Claude's login and what the agents installed, and downloads. Together they take ${amount(sum)}. A project itself stays when you remove its environment.` : "No project has one yet. It is made when you open a project."),
+    all.length ? el("ul", { className: "parts environments" }, ...all.map((e) => el("li", {},
+      el("b", { textContent: e.name }),
+      el("span", { textContent: [`${amount(e.home)}${e.downloads ? `, and ${amount(e.downloads)} of downloads` : ""}`, e.gone ? "the project isn't here any more" : e.open ? "open now" : `used ${ago(e.used)}`].join(" · ") }),
+      el("div", {}, Object.assign(button("Remove…", () => askDiscard(e, showEnvironments)), { ariaLabel: `${e.name}: Remove…` }))))) : null,
+  ], "", shut("setting", "Close"));
+}
+
+// askDiscard asks before an environment goes. back is where Cancel leads.
+function askDiscard(e, back = () => $("#setting").close()) {
+  const n = e.name, keep = tick("Keep the conversations with the agents"), s = work.get(n);
+  keep.firstChild.checked = !e.gone;
+  const a = begin("discard", async () => {
+    if (!await saving(a, "Removing…", () => api("DELETE", `/api/environments/${encodeURIComponent(n)}`, { keep: keep.firstChild.checked }))) return;
+    work.delete(n);
+    changes++;
+    if (here === n) go("");
+    tell(`${n}'s environment is removed.${e.gone ? "" : " It gets a new one when you open it."}`);
+    poll();
+    back();
+  });
+  small(`Remove ${n}'s environment?`, [
+    text(e.gone ? "The project isn't here any more, and this is what is left of it." : "The project's folder stays as it is. When you open it again, it gets a new environment."),
+    text(`What goes: ${[s && "its container with everything that runs in it", "what the agents installed there", "Claude's login"].filter(Boolean).join(", ")}, and ${e.downloads ? `${amount(e.downloads)} of ` : ""}downloads.`),
+    s && text(s.agent === "working" ? "An agent is working in it right now." : "It is open now.", "warn"),
+    keep, text("The downloads are deleted. The rest goes to the trash of your desktop, and takes up space until you empty that.", "dim"),
+  ], "", button("Cancel", () => back(), { className: "away" }), button("Remove", () => mainAction(), { className: "bad go" }));
+}
+
 /* Keys */
 
 function askKey() {
@@ -318,8 +365,8 @@ function askKey() {
     if (await saving(a, "Trying it…", () => api("PUT", "/api/setup/keys/deepseek", { key: key.lastChild.value }))) lookAt("deepseek");
   });
   small("Connect DeepSeek", [
-    el("ol", {}, el("li", {}, link(KEYS.deepseek[0], "Open this page at DeepSeek"), ". You pay there for what omp uses."), el("li", { textContent: "Press “Create new API key”, copy the key, and paste it here." })),
-    key, text("It stays on this PC, in ~/.config/abgen. Only omp gets it.", "dim"),
+    el("ol", {}, el("li", {}, link(KEYS.deepseek[0], "Open this page at DeepSeek"), ". You pay there for what you use."), el("li", { textContent: "Press “Create new API key”, copy the key, and paste it here." })),
+    key, text("It stays on this PC, in ~/.config/abgen. Only the Claude Code that works with DeepSeek gets it.", "dim"),
   ], "", shut("setting"), primary("Save"));
   key.lastChild.focus();
 }

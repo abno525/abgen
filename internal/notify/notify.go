@@ -155,7 +155,7 @@ func label(t box.Tab) string {
 	if t.Machine != "" {
 		kind, n = t.Kind, ""
 	}
-	out := map[string]string{"claude": "Claude", "omp": "omp"}[kind]
+	out := map[string]string{"claude": "Claude", "deepseek": "DeepSeek"}[kind]
 	if n != "" {
 		out += " " + n
 	}

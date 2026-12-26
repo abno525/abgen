@@ -148,7 +148,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-xterm.js, and its addon-fit
+xterm.js, and its addons fit and web-links
 https://github.com/xtermjs/xterm.js
 ========================================================================
 

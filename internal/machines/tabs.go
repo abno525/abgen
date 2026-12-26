@@ -34,7 +34,9 @@ const (
 	broken = 43 // attach.sh: tmux doesn't work
 )
 
-var programs = map[string]string{"claude": "Claude", "omp": "omp", "shell": "This shell"}
+// programs are for the tabs there, by their kind. DeepSeek isn't among them: its
+// key stays on this PC.
+var programs = map[string]string{"claude": "Claude", "shell": "This shell"}
 
 // tab is one on another machine.
 type tab struct {
@@ -161,7 +163,7 @@ func (m *Machines) Attach(project, id string) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	hooks, err := json.Marshal(map[string]any{"hooks": box.Hooks()})
+	hooks, err := json.Marshal(map[string]any{"hooks": box.Hooks(false)})
 	if err != nil {
 		return nil, err
 	}
@@ -173,8 +175,8 @@ func (m *Machines) Attach(project, id string) (*exec.Cmd, error) {
 	if more == "" {
 		more = "$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin"
 	}
-	script := fmt.Sprintf("kind=%s name=%s folder=%s more=\"%s\"\nrun=%s\nconf=%s\nhooks=%s\nomp=%s\n%s",
-		t.Kind, t.Name, quote(folder), more, quote(run), quote(string(conf)), quote(string(hooks)), quote(string(box.OmpExtension)), attach)
+	script := fmt.Sprintf("kind=%s name=%s folder=%s more=\"%s\"\nrun=%s\nconf=%s\nhooks=%s\n%s",
+		t.Kind, t.Name, quote(folder), more, quote(run), quote(string(conf)), quote(string(hooks)), attach)
 	m.seen.Lock()
 	delete(m.states, t.Machine) // look again where its connection is
 	m.seen.Unlock()

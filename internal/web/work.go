@@ -34,6 +34,8 @@ type Boxes interface {
 	Making() box.Making
 	MayRemove(name string) error
 	Remove(ctx context.Context, name string, away func(path string) error) error
+	Environments(ctx context.Context) ([]box.Environment, error)
+	Discard(ctx context.Context, name string, keep bool, away func(path string) error) error
 }
 
 // Notes tells the owner on the desktop what the agents need.
@@ -63,7 +65,7 @@ func (v *server) work(w http.ResponseWriter, r *http.Request) {
 	if n := r.URL.Query().Get("look"); n != "" { // the page is in front, with this project
 		v.Notes.Looks(n)
 	}
-	open, err := v.Boxes.List(r.Context())
+	open, err := v.list(r.Context())
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
@@ -73,19 +75,29 @@ func (v *server) work(w http.ResponseWriter, r *http.Request) {
 		s.Tabs = append(s.Tabs, v.Machines.Tabs(s.Name)...)
 		s.Agent = box.Summary(s.Tabs)
 	}
-	v.mu.Lock()
-	v.opened = nil
-	for _, s := range open {
-		v.opened = append(v.opened, s.Port)
-	}
-	v.mu.Unlock()
 	send(w, http.StatusOK, open)
 }
 
-func (v *server) isOpen(port int) bool {
+// list asks which projects are open, and lets the browser see their previews.
+func (v *server) list(ctx context.Context) ([]box.State, error) {
+	open, err := v.Boxes.List(ctx)
+	if err != nil {
+		return nil, err
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return slices.Contains(v.opened, port)
+	clear(v.opened)
+	for _, s := range open {
+		v.opened[s.Port] = s.Gate
+	}
+	return open, nil
+}
+
+func (v *server) isOpen(port int) (gate int, open bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	gate, open = v.opened[port]
+	return gate, open
 }
 
 func (v *server) open(w http.ResponseWriter, r *http.Request) {
@@ -104,10 +116,12 @@ func (v *server) open(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	v.mu.Lock()
-	v.opened = append(v.opened, port)
-	v.mu.Unlock()
-	send(w, http.StatusOK, box.State{Name: name, Port: port})
+	if _, err := v.list(context.WithoutCancel(r.Context())); err != nil { // it is open all the same
+		v.mu.Lock()
+		v.opened[port] = 0
+		v.mu.Unlock()
+	}
+	send(w, http.StatusOK, box.State{Name: name, Port: port, URL: box.Address(name, port)})
 }
 
 func (v *server) stop(w http.ResponseWriter, r *http.Request) {
@@ -245,7 +259,7 @@ func (v *server) terminal(w http.ResponseWriter, r *http.Request) {
 	var no box.NoKey
 	switch {
 	case errors.As(err, &no):
-		bye(conn, "omp needs a key for DeepSeek. Open \"Settings\" at the top right, and choose \"Add key…\" beside DeepSeek.")
+		bye(conn, "This tab needs a key for DeepSeek. Open \"Settings\" at the top right, and choose \"Add key…\" beside DeepSeek.")
 		return
 	case err != nil:
 		bye(conn, err.Error())

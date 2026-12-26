@@ -2,100 +2,135 @@ package box
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/abno525/abgen/internal/catalog"
+	"github.com/abno525/abgen/internal/hindsight"
 )
 
-// ompConfig is how omp starts in a new project. It knows DeepSeek's models itself.
-const ompConfig = `setupVersion: 3
-theme:
-  dark: titanium
-update:
-  auto: false
-modelRoles:
-  default: deepseek/deepseek-flash:high
-`
+// deepSeek is where the Claude Code that works with DeepSeek has its settings and
+// conversations, in a project's home folder. The other one has them in .claude.
+const deepSeek = ".claude-deepseek"
 
 const bashrc = `PS1='\[\e[2m\]\w\[\e[0m\] \$ '
 HISTSIZE=10000
 . /usr/share/bash-completion/bash_completion
 `
 
-// OmpExtension tells the panel what an omp is doing, as Hooks does for a Claude.
-//
-//go:embed omp.ts
-var OmpExtension []byte
-
 // Hooks tell the panel about a Claude. They leave two things in the tab's folder:
 // whether it is Claude's turn or the owner's, and which conversation it is, so
 // that the tab goes on with it next time. Containers from before there were tabs
-// use them too, and other machines, where jq may be missing.
-func Hooks() map[string]any {
+// use them too, and other machines, where jq may be missing. interrupt is for a
+// Claude Code that knows this event.
+//
+// Claude's helpers cause the same events, also in the background after Claude
+// itself is done. They only count when they ask something. Until that is
+// answered, state.was has what the word goes back to.
+func Hooks(interrupt bool) map[string]any {
 	type m = map[string]any
 	run := func(matcher, command string) []m {
 		return []m{{"matcher": matcher, "hooks": []m{{"type": "command", "command": command}}}}
 	}
-	say := func(word, matcher string) []m {
-		return run(matcher, "echo "+word+` >"${ABGEN_TAB:-$HOME/.abgen}/state"`)
+	do := func(matcher, command string) []m {
+		return run(matcher, `s="${ABGEN_TAB:-$HOME/.abgen}/state"; `+command)
 	}
-	return m{
+	turn := func(word, matcher string) []m { return do(matcher, `rm -f "$s.was"; echo `+word+` >"$s"`) }
+	const helper, back = `grep -q '"agent_id" *:'`, `[ ! -e "$s.was" ] || mv "$s.was" "$s"`
+	asks := func(matcher string) []m {
+		return do(matcher, `if ! `+helper+`; then rm -f "$s.was"; elif [ ! -e "$s.was" ]; then cp "$s" "$s.was" 2>/dev/null; fi; echo asking >"$s"`)
+	}
+	all := m{
 		"SessionStart":      run("", `sed -n 's/.*"session_id" *: *"\([^"]*\)".*/\1/p' >"${ABGEN_TAB:-$HOME/.abgen}/talk"`),
-		"UserPromptSubmit":  say("working", ""),
-		"PostToolUse":       say("working", ""),
-		"PreToolUse":        say("asking", "AskUserQuestion|ExitPlanMode"),
-		"PermissionRequest": say("asking", ""),
-		"Notification":      append(say("asking", "elicitation_dialog|elicitation_url_dialog"), say("waiting", "idle_prompt")...), // idle: also after Esc
-		"Stop":              say("waiting", ""),
+		"UserPromptSubmit":  turn("working", ""),
+		"PostToolUse":       do("", `if `+helper+`; then `+back+`; elif [ -e "$s.was" ]; then echo working >"$s.was"; else echo working >"$s"; fi`),
+		"SubagentStop":      do("", back),
+		"PreToolUse":        asks("AskUserQuestion|ExitPlanMode"),
+		"PermissionRequest": asks(""),
+		"Notification":      append(asks("elicitation_dialog|elicitation_url_dialog"), turn("waiting", "idle_prompt")...),
+		"Stop":              turn("waiting", ""),
+		"StopFailure":       turn("waiting", ""), // an error, or the limit was reached
 	}
+	if interrupt {
+		all["Interrupt"] = turn("waiting", "") // Esc
+	}
+	return all
 }
 
+// knowsInterrupt: this Claude Code is 2.1.335 or newer. Its installer names the
+// file after the version.
+func knowsInterrupt(claude string) bool {
+	file, _ := filepath.EvalSymlinks(claude)
+	var v [3]int
+	if n, _ := fmt.Sscanf(filepath.Base(file), "%d.%d.%d", &v[0], &v[1], &v[2]); n < 3 {
+		return false
+	}
+	return slices.Compare(v[:], []int{2, 1, 335}) >= 0
+}
+
+// plugin is where Hindsight's plugin is inside.
+const plugin = "/opt/abgen/hindsight/plugin"
+
 // claudeSettings go to every Claude inside. The container keeps it apart, so its
-// own sandbox is off.
-func claudeSettings() []byte {
-	b, _ := json.Marshal(map[string]any{"sandbox": map[string]any{"enabled": false}, "hooks": Hooks()})
+// own sandbox is off. If the owner's Claude has a memory, it may be used without a
+// question each time: it is the project's own.
+func claudeSettings(interrupt, memory bool) []byte {
+	hooks, all := Hooks(interrupt), map[string]any{"sandbox": map[string]any{"enabled": false}}
+	if memory {
+		for event, more := range hindsight.Hooks(plugin) {
+			hooks[event] = append(hooks[event].([]map[string]any), more...)
+		}
+		all["permissions"] = map[string]any{"allow": []string{"mcp__hindsight"}}
+	}
+	all["hooks"] = hooks
+	b, _ := json.Marshal(all)
 	return b
 }
 
-// syncTools copies the owner's Claude, omp, skills and plugins to the folder that
+// syncTools copies the owner's Claude, skills and plugins to the folder that
 // every container sees read-only, so that the versions are the same as outside.
 func (b *Boxes) syncTools() error {
 	dir := filepath.Join(b.Data, "tools")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := copyFile(filepath.Join(b.Home, ".local/bin/claude"), filepath.Join(dir, "claude")); err != nil {
+	claude, memory := filepath.Join(b.Home, ".local/bin/claude"), b.memory().There()
+	if err := copyFile(claude, filepath.Join(dir, "claude")); err != nil {
 		return fmt.Errorf("Claude Code isn't where it should be: %w", err)
 	}
-	if err := copyFile(filepath.Join(b.Home, ".local/bin/omp"), filepath.Join(dir, "omp")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.WriteFile(filepath.Join(dir, "claude.json"), claudeSettings(knowsInterrupt(claude), memory), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "claude.json"), claudeSettings(), 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "omp.ts"), OmpExtension, 0o644); err != nil {
-		return err
+	for _, old := range []string{"omp", "omp.ts"} { // the second agent until abgen had Claude Code for DeepSeek too
+		os.Remove(filepath.Join(dir, old))
 	}
 	skills := map[string]string{}
 	found, _ := os.ReadDir(filepath.Join(b.Home, ".claude/skills"))
-	for _, d := range found { // Hindsight's need its server, which stays outside
-		if n := d.Name(); d.IsDir() && n[0] != '.' && n != "synced" && !strings.HasPrefix(n, "hindsight-") {
+	for _, d := range found { // the other one of Hindsight is about setting it up, which is done outside
+		if n := d.Name(); d.IsDir() && n[0] != '.' && n != "synced" && (!strings.HasPrefix(n, "hindsight-") || memory && n == "hindsight-coding-agent") {
 			skills[n] = filepath.Join(b.Home, ".claude/skills", n)
 		}
 	}
-	return errors.Join(mirror(skills, filepath.Join(dir, "skills")), mirror(b.plugins(), filepath.Join(dir, "plugins")))
+	mind := map[string]string{}
+	if memory {
+		mind["plugin"] = b.memory().Plugin()
+		if err := os.WriteFile(filepath.Join(dir, "mind.json"), hindsight.Server(plugin), 0o644); err != nil {
+			return err
+		}
+	}
+	return errors.Join(mirror(skills, filepath.Join(dir, "skills")), mirror(b.plugins(), filepath.Join(dir, "plugins")), mirror(mind, filepath.Join(dir, "hindsight")))
 }
 
 // plugins finds the folders of the plugins that are switched on, without those
@@ -123,6 +158,59 @@ func (b *Boxes) plugins() map[string]string {
 		out[name] = dir
 	}
 	return out
+}
+
+// mindFile has the settings for Hindsight, in a project's home folder.
+const mindFile = ".hindsight/coding-agent.json"
+
+func (b *Boxes) memory() *hindsight.Memory {
+	b.know.Do(func() { b.mind.Home = b.Home })
+	return &b.mind
+}
+
+// remember gives a project's agents the memory that the owner's own Claude has of
+// it, and returns the port that leads there. Without one, everything else works.
+func (b *Boxes) remember(name string) int {
+	project := filepath.Join(b.Root, name)
+	if !b.memory().There() {
+		return 0
+	}
+	port, err := b.memory().Open(project, 0)
+	if err == nil {
+		var conf []byte
+		if conf, err = b.memory().Config(project, port); err == nil && conf != nil {
+			if err = b.put(name, mindFile, conf); err == nil {
+				go b.memory().Wake(project)
+				return port
+			}
+		}
+	}
+	b.memory().Close(project)
+	if err != nil {
+		log.Printf("%s has no memory: %v", name, err)
+	}
+	return 0
+}
+
+// put writes a file into a project's home folder, never through a link.
+func (b *Boxes) put(name, file string, text []byte) error {
+	root, err := b.home(name)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(path.Dir(file), 0o755); err != nil {
+		return err
+	}
+	if err := root.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := root.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(text)
+	return errors.Join(err, f.Close())
 }
 
 func readJSON(file string, v any) error {
@@ -248,7 +336,7 @@ func (b *Boxes) Begin(name, first string) error {
 	if err != nil {
 		return err
 	}
-	err = root.WriteFile(".claude.json", known, 0o644)
+	err = errors.Join(root.WriteFile(".claude.json", known, 0o644), root.WriteFile(deepSeek+"/.claude.json", known, 0o644))
 	if _, no := os.Lstat(filepath.Join(b.Root, name, "package.json")); no == nil {
 		err = errors.Join(err, root.WriteFile(".abgen/install", nil, 0o644))
 	}
@@ -275,18 +363,21 @@ func (b *Boxes) prepareHome(name string) error {
 	}
 	defer root.Close()
 
-	all, taste := map[string]any{}, map[string]any{}
+	all := map[string]any{}
 	readJSON(filepath.Join(b.Home, ".claude/settings.json"), &all)
-	for _, k := range []string{"theme", "model", "effortLevel", "tui", "verbose", "awaySummaryEnabled"} {
-		if v, ok := all[k]; ok {
-			taste[k] = v
+	taste := func(some map[string]any, keys ...string) string {
+		for _, k := range keys {
+			if v, ok := all[k]; ok {
+				some[k] = v
+			}
 		}
+		s, _ := json.MarshalIndent(some, "", "  ")
+		return string(s)
 	}
-	settings, err := json.MarshalIndent(taste, "", "  ")
-	if err != nil {
-		return err
-	}
-	dirs := []string{".claude", ".omp/agent"}
+	// In auto mode, Anthropic's servers check what Claude wants to do. DeepSeek's
+	// don't, and every action would end in a long question about that.
+	asks := map[string]any{"permissions": map[string]any{"disableAutoMode": "disable"}}
+	dirs := []string{".claude", deepSeek}
 	for _, t := range b.tabs(name) {
 		dirs = append(dirs, path.Join(tabsDir, t.ID))
 	}
@@ -299,16 +390,19 @@ func (b *Boxes) prepareHome(name string) error {
 		}
 	}
 	for _, t := range b.tabs(name) { // what they say is from the last time
-		if err := root.Remove(path.Join(tabsDir, t.ID, "state")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+		for _, f := range []string{"state", "state.was"} {
+			if err := root.Remove(path.Join(tabsDir, t.ID, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	for file, s := range map[string]string{
-		".claude.json":          `{"hasCompletedOnboarding":true}`,
-		".claude/settings.json": string(settings),
-		".omp/agent/config.yml": ompConfig,
-		".bashrc":               bashrc,
-		".gitconfig":            b.identity() + nobody,
+		".claude.json":              `{"hasCompletedOnboarding":true}`,
+		deepSeek + "/.claude.json":  `{"hasCompletedOnboarding":true}`,
+		".claude/settings.json":     taste(map[string]any{}, "theme", "tui", "verbose", "awaySummaryEnabled", "model", "effortLevel"),
+		deepSeek + "/settings.json": taste(asks, "theme", "tui", "verbose", "awaySummaryEnabled"),
+		".bashrc":                   bashrc,
+		".gitconfig":                b.identity() + nobody,
 	} {
 		if file == ".gitconfig" && s != nobody { // it was made before the PC's git knew the owner
 			if was, err := root.ReadFile(file); err == nil && (string(was) == nobody || string(was) == empty) {
@@ -326,8 +420,10 @@ func (b *Boxes) prepareHome(name string) error {
 			return err
 		}
 	}
-	if err := root.Symlink("/opt/abgen/skills", ".claude/skills"); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
+	for _, at := range []string{".claude", deepSeek} {
+		if err := root.Symlink("/opt/abgen/skills", at+"/skills"); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
 	}
 	return nil
 }

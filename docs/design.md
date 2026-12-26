@@ -13,7 +13,7 @@ This page keeps the decisions that the code alone doesn't explain.
 - **There is no installer.** You download one file and start it, and the panel's
   own page gets what is missing. An installer would need the same page.
 - **Kept out on purpose:** a gateway for models, a proxy, counting what is spent,
-  memory for agents, a Git server, a board for tasks.
+  a Git server, a board for tasks.
 
 ## Isolation
 
@@ -36,8 +36,8 @@ It protects against an agent's mistakes, not against hostile code.
   relabelling your projects.
 - **Settings are filtered.** Your theme, model, skills and plugins come along.
   `env`, hooks, permissions and MCP servers don't: they can hold keys, or start
-  programs. Plugins that need an MCP server stay outside too, and so do
-  Hindsight's skills, which need its server.
+  programs. Plugins that need an MCP server stay outside too. Hindsight is the
+  one exception: see "Memory".
 - **Claude still asks for permission.** Only its own sandbox for commands is off,
   because the container does that job.
 - **The list of projects is read-only inside,** and isn't kept in the projects:
@@ -59,6 +59,17 @@ It protects against an agent's mistakes, not against hostile code.
 - **Previews** are at `p<port>.abgen.localhost`, passed on by the panel. For the
   browser that is the same site, so logins work in a preview, but another origin,
   so a preview can't read or change anything of the panel's.
+- **A preview says where it is.** Another origin can't be asked for its address, so
+  the panel adds a small script to pages that it passes on into its own frame. It
+  reports the path, and goes back, on or elsewhere when the panel says so. A tab
+  of its own gets the page unchanged.
+- **What a preview may do** is said by a header that the panel adds, not by the
+  frame: a page may do everything except take the panel's place. In a frame with
+  such a limit, browsers show no PDF.
+- **Other ports of a container** are at `p<port>-<other>.abgen.localhost`. Podman
+  can't publish a port later, so every container has one more, with a small program
+  behind it, `gate`. It hears a number first, and is then a connection to that port
+  inside. An HTTP request isn't a number, so a website gets nothing from it.
 - **A link never opens a project.** Only a click or a key in the panel does.
 - **A control shows only when it works.**
 - **When the PC runs git for a project,** it uses a copy of the project's settings,
@@ -82,22 +93,52 @@ It protects against an agent's mistakes, not against hostile code.
   asks for one nor takes one.
 - **`ANTHROPIC_API_KEY` is never set.** It would win over the subscription, and
   cost money.
-- **omp** knows DeepSeek's models itself, and offers no others: DeepSeek's is the
-  only key that it gets.
+- **DeepSeek** works in the same Claude Code, with the variables that DeepSeek
+  [describes](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code).
+  It has a settings folder of its own, `~/.claude-deepseek`, so that neither side
+  sees the other's login and conversations. On another machine there is only your
+  usual Claude: DeepSeek's key stays on this PC.
 - **Keys** come in on standard input when an agent starts, so that
   `podman inspect` and the list of processes don't show them. They go to
-  `/opt/abgen/claude` and `/opt/abgen/omp` only, not to a program of that name in
-  the project.
-- **What an agent is doing** comes from Claude's hooks and an extension for omp.
-  They write one word into a file: "asking", "waiting" (it's your turn) or
-  "working". Claude has no signal for "the permission was given". After a long
-  command was allowed, its tab shows a question until the command ends.
+  `/opt/abgen/claude` only, not to a program of that name in the project.
+- **What an agent is doing** comes from Claude's hooks. They write one word into a
+  file: "asking", "waiting" (it's your turn) or "working". Claude has no signal for
+  "the permission was given". After a long command was allowed, its tab shows a
+  question until the command ends.
+- **Helpers don't count as work.** Claude's own helpers go on after its turn has
+  ended, and call the same hooks. Only their questions change the dot. Otherwise
+  it would turn for good, because nothing comes after them.
+- **Servers of an agent** run with `preview COMMAND`, in the preview's own tmux.
+  Started in the agent's shell, they would end with it. The command is kept in
+  the project's home, and says whether the panel can show what answers: many
+  servers refuse host names other than `localhost`.
 - **A tab is a folder,** `~/.abgen/tabs/claude-2`, in the project's home. A hook
   keeps each Claude's conversation there, so that each goes on with its own.
 - **Claude's first screens** are skipped with `hasCompletedOnboarding`, which
   isn't documented. If that stops working, they come back once per project.
 - **Lines and blocks in the terminal** come from a small font of our own.
   xterm.js can draw them itself only with WebGL, which some browsers switch off.
+
+## Memory
+
+- **It is Hindsight's, and stays outside.** Its server runs on the PC or
+  elsewhere. Inside is a copy of its plugin, with the same hooks and tools that the
+  owner's own Claude Code has.
+- **One memory for each project,** with the name that Hindsight gives it outside.
+  So what was learned in the container counts outside, and the other way round.
+- **A relay in the panel** is the only way there, one for each open project. It lets
+  through what the plugin asks for below that project's own memory, and nothing
+  else: not the list of all memories, not another one, no deleting. pasta's `-T`
+  makes its port the only one of the PC that the container reaches.
+- **The owner's settings** for Hindsight count inside, except those that say where
+  its server is, what the key is, or are about other projects. The relay adds the
+  key, so it never enters a container.
+- **Only settings that the plugin knows** are passed on. What a page is made from
+  has to be the same on both sides, or each would have all of them made anew.
+- **If its server isn't running,** the relay starts it as the plugin does, and lets
+  the first question wait. Without an answer, the agent works without a memory.
+- **After an update of the panel,** the relays listen on the same ports again: they
+  are written on the containers.
 
 ## New projects
 
@@ -177,6 +218,10 @@ It protects against an agent's mistakes, not against hostile code.
 - **Keys for other machines are taken back first.** If a machine can't be
   reached, nothing is deleted, because nothing would say afterwards where the key
   still works.
+- **Without its environment,** a project keeps its folder and, if the owner wants,
+  its conversations. They are moved to a new home by name, never through a link:
+  an agent could have made one that leads into another project's home. Keys for
+  other machines stay, since only their owner takes them back.
 - **A project on another disk** goes to the trash of that disk, as the desktops'
   own rules say. Whether that works is checked before anything else is done.
 

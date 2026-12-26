@@ -335,9 +335,13 @@ echo "I AM CLAUDE"; read -r _
 		t.Error("it says that Claude works, but that was the one before")
 	}
 
-	id, _ = m.New("zeta", "workbox", "omp")
+	os.Remove(filepath.Join(f.home, "own", "claude"))
+	id, _ = m.New("zeta", "workbox", "claude")
 	cmd, _ = m.Attach("zeta", id)
-	screen(t, cmd, "", "omp isn't installed")
+	screen(t, cmd, "", "Claude Code isn't installed")
+	if _, err := m.New("zeta", "workbox", "deepseek"); err == nil {
+		t.Error("the key for DeepSeek would have to go to that machine")
+	}
 }
 
 func nameThere(t *testing.T, m *Machines, project string) string {

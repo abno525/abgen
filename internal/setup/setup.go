@@ -50,7 +50,7 @@ type Setup struct {
 type Part struct {
 	State  string `json:"state"` // "ready", "todo" or "broken"
 	Note   string `json:"note"`
-	Next   string `json:"next,omitempty"`   // what the owner can do: "programs", "claude" or "omp" to install, "ids" for containers, "identity", "github", "cloudflare" or "key"
+	Next   string `json:"next,omitempty"`   // what the owner can do: "programs" or "claude" to install, "ids" for containers, "identity", "github", "cloudflare" or "key"
 	Needed bool   `json:"needed,omitempty"` // no project can be worked on as it is
 	Key    bool   `json:"key,omitempty"`    // there is a key, which can be removed
 }
@@ -148,19 +148,14 @@ func (s *Setup) cloudflare(ctx context.Context) Part {
 }
 
 func (s *Setup) deepseek(ctx context.Context) Part {
-	if !program(s.own("omp")) && !there("curl") {
-		return Part{State: "todo", Note: "A second agent, omp, works with it. Its installer needs curl, which isn't installed.", Next: "programs"}
-	} else if !program(s.own("omp")) {
-		return Part{State: "todo", Note: "A second agent, omp, works with it. That isn't installed.", Next: "omp"}
-	}
 	key := keys.Read(s.key("deepseek"))
 	if key == "" {
-		return Part{State: "todo", Note: "A second agent, omp, works with it. That needs a key.", Next: "key"}
+		return Part{State: "todo", Note: "Its models can answer a second Claude Code, beside the one with your subscription. You pay DeepSeek for what you use.", Next: "key"}
 	}
 	if err := s.askDeepSeek(ctx, key); err != nil {
 		return Part{State: "broken", Note: capital(err.Error()) + ".", Next: "key", Key: true}
 	}
-	return Part{State: "ready", Note: "The second agent, omp, works with it.", Next: "key", Key: true}
+	return Part{State: "ready", Note: "Its models answer the second Claude Code in each project.", Next: "key", Key: true}
 }
 
 func (s *Setup) askDeepSeek(ctx context.Context, key string) error {

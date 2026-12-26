@@ -17,7 +17,7 @@ import subprocess
 import sys
 import threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 ROOT = os.getcwd()
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -301,6 +301,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.document(path.split("/")[2], query, fresh)
             if any(p.startswith(".") for p in path.split("/")):
                 return self.send_error(404)
+            if self.headers.get("Sec-Fetch-Dest") == "iframe" and any(d["path"] == path[1:] for d in documents(files())):
+                self.send_response(302)  # beside a conversation, a document's own address shows it on the page
+                self.send_header("Location", f"/?{urlencode({'doc': path[1:]})}")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             super().do_GET()  # a picture in a note
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True

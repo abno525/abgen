@@ -52,17 +52,17 @@ func TestTabs(t *testing.T) {
 			t.Errorf("tabs: %s\nwant: %s", got, want)
 		}
 	}
-	see("claude omp shell")
+	see("claude deepseek shell")
 	add("shell", "shell-2")
 	add("claude", "claude-2")
 	add("claude", "claude-3")
-	add("omp", "omp-2")
+	add("deepseek", "deepseek-2")
 	home := filepath.Join(b.Data, "homes/zeta")
 	put(t, home, map[string]string{
 		".abgen/tabs/claude-2/state": "working\n", ".abgen/tabs/claude-2/talk": "a conversation",
 		".abgen/tabs/claude-1/x": "", ".abgen/tabs/claude-10/x": "", ".abgen/tabs/preview-2/x": "", ".abgen/tabs/<b>/x": "", ".abgen/tabs/shell-9": "a file",
 	})
-	see("claude claude-2:working claude-3 omp omp-2 shell shell-2")
+	see("claude claude-2:working claude-3 deepseek deepseek-2 shell shell-2")
 
 	if err := b.Close(ctx, "zeta", "claude-2"); err != nil {
 		t.Error(err)
@@ -70,7 +70,7 @@ func TestTabs(t *testing.T) {
 	if s := read(t, log); !strings.Contains(s, "exec abgen-zeta tmux -L claude-2 kill-server\n") {
 		t.Errorf("its program goes on: %s", s)
 	}
-	see("claude claude-3 omp omp-2 shell shell-2")
+	see("claude claude-3 deepseek deepseek-2 shell shell-2")
 	if _, err := b.Attach(ctx, "zeta", "claude-2"); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Errorf("a window that still shows the tab starts it again: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestTabs(t *testing.T) {
 	if err := b.prepareHome("zeta"); err != nil {
 		t.Fatal(err)
 	}
-	see("claude claude-2 claude-3 claude-4 claude-5 claude-6 claude-7 claude-8 claude-9 omp omp-2 shell shell-2")
+	see("claude claude-2 claude-3 claude-4 claude-5 claude-6 claude-7 claude-8 claude-9 deepseek deepseek-2 shell shell-2")
 }
 
 func TestAgentState(t *testing.T) {
@@ -136,7 +136,7 @@ func TestAgentState(t *testing.T) {
 		go func() { done <- ids(b.tabs("zeta")) }()
 		select {
 		case got := <-done:
-			if got != "claude omp shell" {
+			if got != "claude deepseek shell" {
 				t.Errorf("%s: %s", what, got)
 			}
 		case <-time.After(5 * time.Second):
@@ -175,9 +175,9 @@ func TestAgents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(t, b.Data, map[string]string{"homes/zeta/.abgen/tabs/omp-2/state": "asking\n", "homes/.old-20261223/.abgen/tabs/claude/state": "waiting\n", "homes/file": ""})
+	put(t, b.Data, map[string]string{"homes/zeta/.abgen/tabs/deepseek-2/state": "asking\n", "homes/.old-20261223/.abgen/tabs/claude/state": "waiting\n", "homes/file": ""})
 	got := b.Agents()
-	if len(got) != 2 || got[0].Name != "yeti" || ids(got[0].Tabs) != "claude omp shell" || ids(got[1].Tabs) != "claude omp omp-2:asking shell" {
+	if len(got) != 2 || got[0].Name != "yeti" || ids(got[0].Tabs) != "claude deepseek shell" || ids(got[1].Tabs) != "claude deepseek deepseek-2:asking shell" {
 		t.Errorf("%+v", got)
 	}
 }
@@ -187,7 +187,7 @@ func TestSummary(t *testing.T) {
 	for want, all := range map[string][][]Tab{
 		"":        {nil, {{ID: "claude", Agent: ""}}},
 		"working": {{{ID: "claude", Agent: "working"}, {ID: "claude-2", Agent: ""}}, {{ID: "claude", Agent: ""}, {ID: "claude-2", Agent: "working"}}},
-		"asking":  {{{ID: "claude", Agent: "waiting"}, {ID: "omp", Agent: "asking"}, {ID: "omp-2", Agent: "working"}}},
+		"asking":  {{{ID: "claude", Agent: "waiting"}, {ID: "deepseek", Agent: "asking"}, {ID: "deepseek-2", Agent: "working"}}},
 		"waiting": {{{ID: "claude", Agent: "waiting"}, {ID: "claude-2", Agent: "working"}}, {{ID: "claude", Agent: "working"}, {ID: "claude-2", Agent: "waiting"}}},
 	} {
 		for _, tabs := range all {
@@ -233,43 +233,60 @@ func TestPaste(t *testing.T) {
 	}
 }
 
-func TestModels(t *testing.T) {
-	t.Parallel()
-	if !strings.Contains(ompConfig, "default: deepseek/deepseek-flash:high") {
-		t.Error("DeepSeek has retired the name deepseek-v4-flash")
-	}
-}
-
 // A project that is open while abgen gets a new image keeps the old one.
 func TestListOld(t *testing.T) {
 	bin := t.TempDir()
 	put(t, bin, map[string]string{"podman": `#!/bin/sh
-echo '[{"Image":"localhost/abgen:before","Labels":{"abgen":"a","abgen.port":"1"}},{"Image":"` + image.Main.Tag() + `","Labels":{"abgen":"b","abgen.port":"1"}}]'
+echo '[{"Image":"localhost/abgen:before","Labels":{"abgen":"a","abgen.port":"1"}},{"Image":"` + image.Main.Tag() + `","Labels":{"abgen":"b","abgen.port":"1"},"Ports":[{"host_ip":"127.0.0.1","container_port":1,"host_port":1},{"container_port":17490,"host_port":40123}]}]'
 `})
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	all, err := pc(t).List(context.Background())
-	if err != nil || len(all) != 2 || !all[0].Old || all[1].Old || ids(all[0].Tabs) != "claude omp shell" {
+	if err != nil || len(all) != 2 || !all[0].Old || all[1].Old || ids(all[0].Tabs) != "claude deepseek shell" || all[0].Gate != 0 || all[1].Gate != 40123 {
 		t.Errorf("%+v, %v", all, err)
 	}
 }
 
 // The hooks also serve a Claude in a container from before there were tabs.
+// An older Claude Code shows a warning about an event that it doesn't know.
+func TestKnowsInterrupt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, want := range map[string]bool{"2.1.335": true, "2.1.358": true, "2.2.0": true, "3.0.1": true, "2.1.334": false, "2.0.999": false, "1.9.400": false, "claude": false, "2.1": false} {
+		link := filepath.Join(dir, "to-"+name)
+		put(t, dir, map[string]string{"versions/" + name: "x"})
+		if err := os.Symlink("versions/"+name, link); err != nil {
+			t.Fatal(err)
+		}
+		if got := knowsInterrupt(link); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if _, there := Hooks(false)["Interrupt"]; there || knowsInterrupt(filepath.Join(dir, "nothing")) {
+		t.Error("an older one gets it")
+	}
+}
+
 func TestHooks(t *testing.T) {
 	t.Parallel()
 	var set struct {
 		Hooks map[string][]struct{ Hooks []struct{ Command string } }
 	}
-	if err := json.Unmarshal(claudeSettings(), &set); err != nil {
+	if err := json.Unmarshal(claudeSettings(true, false), &set); err != nil {
 		t.Fatal(err)
 	}
-	run := func(event, env string) {
+	tell := func(event, env, in string) {
+		t.Helper()
+		if len(set.Hooks[event]) == 0 {
+			t.Fatalf("there is nothing for %s", event)
+		}
 		cmd := exec.Command("sh", "-c", set.Hooks[event][0].Hooks[0].Command)
 		cmd.Env = append(os.Environ(), env)
-		cmd.Stdin = strings.NewReader(`{"session_id":"abc-1"}`)
+		cmd.Stdin = strings.NewReader(in)
 		if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 			t.Errorf("%s: %s %v", event, out, err)
 		}
 	}
+	run := func(event, env string) { t.Helper(); tell(event, env, `{"session_id":"abc-1"}`) }
 	home := t.TempDir()
 	put(t, home, map[string]string{".abgen/tabs/claude-2/x": ""})
 	t.Run("tab", func(t *testing.T) {
@@ -284,6 +301,36 @@ func TestHooks(t *testing.T) {
 		run("SessionStart", "ABGEN_TAB="+home+"/.abgen/tabs/claude-2")
 		if got := read(t, home, ".abgen/tabs/claude-2/state") + read(t, home, ".abgen/tabs/claude-2/talk"); got != "waiting\nabc-1" {
 			t.Errorf("%q", got)
+		}
+	})
+	t.Run("helpers", func(t *testing.T) {
+		dir := t.TempDir()
+		steps := func(want string, events ...string) {
+			t.Helper()
+			for _, e := range events {
+				in := `{"session_id":"abc-1","tool_response":"{\"agent_id\":1}"}`
+				e, helper := strings.CutPrefix(e, "helper:")
+				if helper {
+					in = `{"session_id":"abc-1", "agent_id": "a-1"}`
+				}
+				tell(e, "ABGEN_TAB="+dir, in)
+			}
+			if got := read(t, dir, "state"); got != want+"\n" {
+				t.Errorf("%v: %q, want %s", events, got, want)
+			}
+		}
+		steps("working", "UserPromptSubmit", "helper:PostToolUse", "PostToolUse")
+		steps("waiting", "Stop", "helper:PostToolUse", "helper:SubagentStop") // it worked on in the background: that isn't Claude's turn
+		steps("asking", "helper:PermissionRequest")
+		steps("waiting", "helper:PostToolUse")
+		steps("asking", "UserPromptSubmit", "helper:PermissionRequest", "PostToolUse") // the question is still there
+		steps("working", "helper:SubagentStop")                                        // the answer was no
+		steps("asking", "PermissionRequest", "helper:PostToolUse")                     // nor does a helper answer Claude's own
+		steps("asking", "helper:PermissionRequest", "helper:PostToolUse")
+		steps("working", "PostToolUse")
+		steps("waiting", "helper:PermissionRequest", "Stop", "helper:PostToolUse")
+		for _, event := range []string{"StopFailure", "Interrupt"} {
+			steps("waiting", "UserPromptSubmit", event)
 		}
 	})
 	t.Run("before tabs", func(t *testing.T) {

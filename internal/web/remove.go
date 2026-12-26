@@ -80,6 +80,33 @@ func (v *server) remove(w http.ResponseWriter, r *http.Request) {
 	send(w, http.StatusOK, map[string]string{"note": strings.Join(notes, " ")})
 }
 
+func (v *server) environments(w http.ResponseWriter, r *http.Request) {
+	all, err := v.Boxes.Environments(r.Context())
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	send(w, http.StatusOK, all)
+}
+
+// discard removes a project's environment, and leaves the project as it is.
+func (v *server) discard(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Keep bool } // the conversations
+	if !read(w, r, &in) {
+		return
+	}
+	name := r.PathValue("name")
+	if j, ok := v.Deployer.Job(name); ok && !j.Ended { // its tests run in there
+		fail(w, http.StatusConflict, "it is being deployed right now. Wait until that has ended")
+		return
+	}
+	if err := v.Boxes.Discard(context.WithoutCancel(r.Context()), name, in.Keep, v.Away); err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	send(w, http.StatusOK, struct{}{})
+}
+
 func named(name string) func(scan.Entry) bool {
 	return func(e scan.Entry) bool { return e.Project.Name == name }
 }

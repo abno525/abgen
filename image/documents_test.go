@@ -160,6 +160,29 @@ func (v viewer) files() string {
 
 const class = "\\documentclass{article}\nPAGE\n"
 
+// In the preview, the address of a document leads to it on the page. Elsewhere
+// it is just the file.
+func TestAddressOfADocument(t *testing.T) {
+	t.Parallel()
+	v := view(t)
+	v.put(map[string]string{"notes/a & b.md": "# A", "paper.pdf": "PDF 1\nx", "a.png": "x"})
+	v.serve()
+	for path, want := range map[string]string{"/notes/a%20&%20b.md": "/?doc=notes%2Fa+%26+b.md", "/paper.pdf": "/?doc=paper.pdf", "/a.png": "", "/none.md": "", "/": ""} {
+		for _, dest := range []string{"iframe", "document"} {
+			req, _ := http.NewRequest("GET", v.url+path, nil)
+			req.Header.Set("Sec-Fetch-Dest", dest)
+			res, err := http.DefaultTransport.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if got := res.Header.Get("Location"); got != want && dest == "iframe" || got != "" && dest != "iframe" {
+				t.Errorf("%s as %s leads to %q", path, dest, got)
+			}
+		}
+	}
+}
+
 func TestTypeset(t *testing.T) {
 	t.Parallel()
 	v := view(t)

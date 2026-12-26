@@ -31,7 +31,7 @@ func setup(t *testing.T) *bench {
 			b.mu.Lock()
 			defer b.mu.Unlock()
 			var out []box.State
-			for _, k := range []string{"zeta/claude", "zeta/claude-2", "zeta/omp", "yeti/ssh-1"} {
+			for _, k := range []string{"zeta/claude", "zeta/claude-2", "zeta/deepseek", "yeti/ssh-1"} {
 				name, id, _ := strings.Cut(k, "/")
 				if b.now[k] == "closed" {
 					continue
@@ -96,7 +96,7 @@ func TestWatcher(t *testing.T) {
 		b.now["zeta/claude"] = "waiting" // since before the panel was started
 		ended := make(chan bool)
 		go func() { b.Run(ctx); close(ended) }()
-		b.sees(t, "zeta/omp ")
+		b.sees(t, "zeta/deepseek ")
 		b.sees(t, "zeta/claude working")
 		b.sees(t, "zeta/claude waiting", "zeta: Claude is done")
 		b.sees(t, "zeta/claude waiting")
@@ -107,13 +107,13 @@ func TestWatcher(t *testing.T) {
 		b.sees(t, "zeta/claude asking", "zeta: Claude has a question")
 		b.sees(t, "zeta/claude waiting", "zeta: Claude is done") // it was allowed something that took long
 		b.sees(t, "zeta/claude-2 asking", "zeta: Claude 2 has a question")
-		b.sees(t, "zeta/omp waiting", "zeta: omp is done")
+		b.sees(t, "zeta/deepseek waiting", "zeta: DeepSeek is done")
 		b.sees(t, "yeti/ssh-1 waiting", "yeti: Claude on workbox is done")
 		b.sees(t, "yeti/ssh-1 ") // the connection is gone for a while
 		b.sees(t, "yeti/ssh-1 waiting")
 
 		// Only for a moment: it goes on by itself.
-		b.does("zeta/omp", "asking")
+		b.does("zeta/deepseek", "asking")
 		time.Sleep(every)
 		synctest.Wait()
 		b.mu.Lock()
@@ -121,57 +121,57 @@ func TestWatcher(t *testing.T) {
 			t.Errorf("too soon: %q", b.shown)
 		}
 		b.mu.Unlock()
-		b.sees(t, "zeta/omp working")
+		b.sees(t, "zeta/deepseek working")
 
 		// The owner looks at it, and then leaves.
 		b.Looks("zeta")
-		b.does("zeta/omp", "waiting")
+		b.does("zeta/deepseek", "waiting")
 		time.Sleep(2 * every)
 		b.mu.Lock()
 		if len(b.shown) != 0 {
 			t.Errorf("the owner looks at it: %q", b.shown)
 		}
 		b.mu.Unlock()
-		b.sees(t, "zeta/omp waiting")
-		b.sees(t, "zeta/omp working")
-		b.sees(t, "zeta/omp waiting", "zeta: omp is done")
+		b.sees(t, "zeta/deepseek waiting")
+		b.sees(t, "zeta/deepseek working")
+		b.sees(t, "zeta/deepseek waiting", "zeta: DeepSeek is done")
 
 		b.mu.Lock()
 		b.click = true
 		b.mu.Unlock()
-		b.sees(t, "zeta/omp asking", "zeta: omp has a question")
+		b.sees(t, "zeta/deepseek asking", "zeta: DeepSeek has a question")
 		if strings.Join(b.open, ";") != "zeta token" {
 			t.Errorf("a click opened %q", b.open)
 		}
 
 		// The tab is closed, and there is a new one of its name.
-		b.does("zeta/omp", "asking")
+		b.does("zeta/deepseek", "asking")
 		b.mu.Lock()
 		b.click, b.gone = false, nil
 		b.mu.Unlock()
-		b.sees(t, "zeta/omp working")
-		b.sees(t, "zeta/omp asking", "zeta: omp has a question")
-		b.sees(t, "zeta/omp closed")
+		b.sees(t, "zeta/deepseek working")
+		b.sees(t, "zeta/deepseek asking", "zeta: DeepSeek has a question")
+		b.sees(t, "zeta/deepseek closed")
 		b.mu.Lock()
-		if strings.Join(b.gone, "") != "zeta: omp has a question" {
+		if strings.Join(b.gone, "") != "zeta: DeepSeek has a question" {
 			t.Errorf("a question of a tab that isn't there: %q", b.gone)
 		}
 		b.mu.Unlock()
-		b.sees(t, "zeta/omp waiting") // what it says from the start is no news
-		b.sees(t, "zeta/omp working")
-		b.sees(t, "zeta/omp waiting", "zeta: omp is done")
+		b.sees(t, "zeta/deepseek waiting") // what it says from the start is no news
+		b.sees(t, "zeta/deepseek working")
+		b.sees(t, "zeta/deepseek waiting", "zeta: DeepSeek is done")
 		b.mu.Lock()
 		b.gone = nil
 		b.mu.Unlock()
-		b.does("zeta/omp", "closed")
+		b.does("zeta/deepseek", "closed")
 		time.Sleep(every)
-		b.sees(t, "zeta/omp waiting")
+		b.sees(t, "zeta/deepseek waiting")
 		b.mu.Lock()
 		if len(b.gone) != 0 {
 			t.Errorf("it couldn't be seen for a moment, and the note is gone: %q", b.gone)
 		}
 		b.mu.Unlock()
-		b.sees(t, "zeta/omp working")
+		b.sees(t, "zeta/deepseek working")
 
 		// "yeti: Claude on workbox is done" and Claude 2's question are still there.
 		b.gone = nil
@@ -248,10 +248,10 @@ func TestDesktop(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	put("echo a-token >&3; echo default\n")
-	if token, clicked := Desktop(t.Context(), Note{Title: "-x: omp has a question", Text: "b", Icon: "i", Stays: true}); token != "a-token" || !clicked {
+	if token, clicked := Desktop(t.Context(), Note{Title: "-x: Claude has a question", Text: "b", Icon: "i", Stays: true}); token != "a-token" || !clicked {
 		t.Errorf("%q %v", token, clicked)
 	}
-	if s, _ := os.ReadFile(bin + "/args"); !strings.HasSuffix(string(s), "|--expire-time=0|--|-x: omp has a question|b|") {
+	if s, _ := os.ReadFile(bin + "/args"); !strings.HasSuffix(string(s), "|--expire-time=0|--|-x: Claude has a question|b|") {
 		t.Errorf("%s", s)
 	}
 	put("")

@@ -1,0 +1,41 @@
+#!/bin/bash
+# preview COMMAND shows the person a server. It runs in the preview's own tab, so
+# it goes on without the agent that started it, and again whenever the project is
+# opened.
+keep=~/.abgen/preview
+says() { tmux -L preview capture-pane -p -J -S -300 -t =x: 2>/dev/null | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'; }
+
+case $1 in
+  log) says; exit ;;
+  off) rm -f "$keep" ;;
+  -*) sed -n '2,4s/^# //p' "$0"; echo "preview       starts it again. preview log shows what it says. preview off goes back to what is there by itself."; exit 1 ;;
+  "") ;;
+  *) printf 'cd %q\n%s\n' "$PWD" "$*" >"$keep" ;;
+esac
+
+if tmux -L preview has-session -t =x 2>/dev/null; then
+  tmux -L preview respawn-pane -k -t =x: && tmux -L preview clear-history -t =x: # whoever looks at it goes on seeing it
+else
+  session preview </dev/null
+fi
+[ "$1" != off ] || exit 0
+
+# The name is the one that the person's browser asks for beside the conversation.
+ask() { curl -s -o /dev/null -m 10 -w '%{http_code}' -H "Host: $1" "http://127.0.0.1:$PORT/"; }
+sleep .5
+for ((i = 0; i < 120; i++)); do
+  code=$(ask "p$PORT.abgen.localhost:7490")
+  [ "$code" = 000 ] || break
+  [[ $(says | tail -1) != *"Press Enter to start"* ]] || break
+  sleep .5
+done
+if [ "$code" = 000 ]; then
+  printf 'Nothing answers on port %s. The server has to listen there. This is what it said:\n\n' "$PORT"
+  says | tail -40
+  exit 1
+fi
+if [ "$code" -ge 400 ] && plain=$(ask "localhost:$PORT") && [ "$plain" != "$code" ]; then
+  echo "It answers $plain to the name localhost, but $code to p$PORT.abgen.localhost, which the person's browser asks for. Let it accept every name that ends in .localhost, also for WebSockets, and run preview again."
+  exit 1
+fi
+echo "It answers with status $code. The person sees it beside this conversation, and at $ABGEN_URL"

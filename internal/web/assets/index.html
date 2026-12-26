@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 <script src="work.js" defer></script>
+<script src="preview.js" defer></script>
 <script src="online.js" defer></script>
 <script src="new.js" defer></script>
 <script src="settings.js" defer></script>
@@ -69,12 +70,18 @@
         </div>
         <div id="term" class="fill"></div>
       </div>
+      <div id="divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Width of the conversation" aria-valuemin="0" aria-valuemax="100" title="Drag to make one side wider. Double-click for two halves."></div>
       <div class="pane">
+        <div id="views" class="tabs" role="tablist" aria-label="Pages in the preview" hidden></div>
         <div class="tabs">
-          <span id="url"></span>
+          <button id="earlier" type="button" title="Back" aria-label="Back">←</button>
+          <button id="later" type="button" title="Forward" aria-label="Forward">→</button>
+          <span id="what"></span>
+          <form id="visit"><input id="url" aria-label="Address in the preview" title="A page of the project, such as /about, or another of its servers, such as localhost:3000" maxlength="2000" autocomplete="off" autocapitalize="off" spellcheck="false"></form>
           <button id="output" type="button" title="What the preview's server says">Output</button>
-          <button id="reload" type="button">Reload</button>
-          <a id="tab" target="_blank" rel="noreferrer">Open in a tab</a>
+          <button id="reload" type="button" title="Reload"><span>Reload</span></button>
+          <a id="tab" target="_blank" rel="noreferrer" title="Open this page in a tab of the browser"><span>Open in browser</span></a>
+          <button id="another" type="button" title="Another page beside this one, in a tab" aria-label="New tab in the preview">+</button>
         </div>
         <div id="page" class="fill"></div>
       </div>

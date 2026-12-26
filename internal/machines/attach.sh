@@ -1,13 +1,13 @@
 # Runs on the machine when a tab is shown. Set before it: kind, name (the tab's
 # folder and its session in tmux), folder, more (places for programs), and the
-# texts of run, conf, hooks and omp. It ends with 42 if the tab's program has ended, and
+# texts of run, conf and hooks. It ends with 42 if the tab's program has ended, and
 # with 43 if tmux doesn't work.
 PATH="$PATH:$more"
 all="$HOME/.cache/abgen"
 put() { printf '%s\n' "$2" >"$all/$1.$$" && mv "$all/$1.$$" "$all/$1"; }
 ( # what is made in the tab later gets the machine's usual rights
   umask 077
-  mkdir -p "$all/tabs/$name" && put run.sh "$run" && put tmux.conf "$conf" && put claude.json "$hooks" && put omp.ts "$omp"
+  mkdir -p "$all/tabs/$name" && put run.sh "$run" && put tmux.conf "$conf" && put claude.json "$hooks"
 ) || exit 1
 cd "$HOME/$folder" 2>/dev/null || cd || exit 1
 

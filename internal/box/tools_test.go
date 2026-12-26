@@ -2,6 +2,8 @@ package box
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -42,7 +44,7 @@ func put(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-// pc makes up a PC: a home folder with Claude, omp, skills, plugins and
+// pc makes up a PC: a home folder with Claude, skills, plugins and
 // settings that hold secrets, and one project.
 func pc(t *testing.T) *Boxes {
 	t.Helper()
@@ -62,7 +64,7 @@ func pc(t *testing.T) *Boxes {
 	}})
 	put(t, home, map[string]string{
 		"versions/2.0/claude":                                         "the claude program",
-		".local/bin/omp":                                              "the omp program",
+		".local/bin/other":                                            "another program",
 		".claude/skills/poems/SKILL.md":                               "how to write poems",
 		".claude/skills/poems/more/a.md":                              "more",
 		".claude/skills/hindsight-x/SKILL.md":                         "no",
@@ -150,11 +152,12 @@ func TestIdentity(t *testing.T) {
 func TestTools(t *testing.T) {
 	t.Parallel()
 	b := pc(t)
+	dir := filepath.Join(b.Data, "tools")
+	put(t, dir, map[string]string{"omp": "from before", "omp.ts": "from before"})
 	if err := b.syncTools(); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(b.Data, "tools")
-	want := []string{"claude", "claude.json", "omp", "omp.ts", "plugins/good/.claude-plugin/plugin.json", "plugins/good/skills/a/SKILL.md", "skills/poems/SKILL.md", "skills/poems/more/a.md"}
+	want := []string{"claude", "claude.json", "plugins/good/.claude-plugin/plugin.json", "plugins/good/skills/a/SKILL.md", "skills/poems/SKILL.md", "skills/poems/more/a.md"}
 	if got := tree(t, dir); !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
@@ -200,10 +203,61 @@ func TestTools(t *testing.T) {
 	}
 }
 
-func TestToolsWithoutOmp(t *testing.T) {
+// With Hindsight on the PC, its plugin comes along, and each project gets its own
+// memory.
+func TestMemory(t *testing.T) {
 	t.Parallel()
 	b := pc(t)
-	os.Remove(filepath.Join(b.Home, ".local/bin/omp"))
+	if b.remember("zeta") != 0 {
+		t.Error("there is no Hindsight")
+	}
+	put(t, b.Home, map[string]string{
+		".hindsight/coding-agents/dist/mcp-server.js":    "x",
+		".hindsight/coding-agents/package.json":          `{"type":"module"}`,
+		".hindsight/coding-agent.json":                   `{"serverMode":"self-hosted","apiUrl":"http://127.0.0.1:9","apiToken":"SECRET"}`,
+		".claude/skills/hindsight-coding-agent/SKILL.md": "how to remember",
+		".claude/settings.json":                          `{"hooks":{"SessionStart":[{"hooks":[{"command":"node x/claude-sessionstart-hook.js"}]}]}}`,
+	})
+	if err := errors.Join(b.syncTools(), b.prepareHome("zeta")); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(b.Data, "tools")
+	if got := tree(t, dir); !slices.Contains(got, "hindsight/plugin/package.json") || !slices.Contains(got, "mind.json") || !slices.Contains(got, "skills/hindsight-coding-agent/SKILL.md") || slices.Contains(got, "skills/hindsight-x/SKILL.md") {
+		t.Errorf("%q", got)
+	}
+	var set struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal([]byte(read(t, dir, "claude.json")), &set); err != nil {
+		t.Fatal(err)
+	}
+	for event, file := range map[string]string{"SessionStart": "claude-sessionstart-hook.js", "UserPromptSubmit": "claude-hook.js", "Stop": "claude-stop-hook.js"} {
+		if all := set.Hooks[event]; len(all) != 2 || strings.Contains(all[0].Hooks[0].Command, "hindsight") || !strings.HasSuffix(all[1].Hooks[0].Command, plugin+"/dist/"+file) {
+			t.Errorf("%s: %+v", event, all)
+		}
+	}
+	port := b.remember("zeta")
+	if s := read(t, b.Data, "homes/zeta", mindFile); port == 0 || !strings.Contains(s, fmt.Sprintf(`"http://127.0.0.1:%d"`, port)) || strings.Contains(s, "SECRET") {
+		t.Errorf("%d: %s", port, s)
+	}
+	if b.remember("zeta") != port || b.remember("other") == port {
+		t.Error("a port for each project")
+	}
+	outside := t.TempDir()
+	os.RemoveAll(filepath.Join(b.Data, "homes/zeta/.hindsight"))
+	link(t, outside, filepath.Join(b.Data, "homes/zeta/.hindsight"))
+	if b.remember("zeta") != 0 || len(tree(t, outside)) != 0 {
+		t.Error("followed a link that an agent made")
+	}
+	os.RemoveAll(filepath.Join(b.Home, ".hindsight"))
+	if err := b.syncTools(); err != nil || slices.ContainsFunc(tree(t, dir), func(f string) bool { return strings.HasPrefix(f, "hindsight/") }) {
+		t.Errorf("it is still there, but not on the PC: %v", err)
+	}
+}
+
+func TestToolsOfLittle(t *testing.T) {
+	t.Parallel()
+	b := pc(t)
 	os.RemoveAll(filepath.Join(b.Home, ".claude/plugins"))
 	os.RemoveAll(filepath.Join(b.Home, ".claude/skills"))
 	if err := b.syncTools(); err != nil {
@@ -229,13 +283,24 @@ func TestHome(t *testing.T) {
 	if len(got) != 4 || got["theme"] != "dark-daltonized" || got["model"] != "opus" || got["effortLevel"] != "xhigh" || got["tui"] != "fullscreen" {
 		t.Errorf("settings: %v", got)
 	}
+	// The model and the effort are for the subscription. DeepSeek has its own.
+	if s := read(t, dir, ".claude-deepseek/settings.json"); !strings.Contains(s, "dark-daltonized") || strings.Contains(s, "opus") || strings.Contains(s, "xhigh") || !strings.Contains(s, `"disableAutoMode": "disable"`) || strings.Contains(read(t, dir, ".claude/settings.json"), "disableAutoMode") {
+		t.Errorf("settings for DeepSeek: %s", s)
+	}
+	for _, at := range []string{".claude", ".claude-deepseek"} {
+		if to, _ := os.Readlink(filepath.Join(dir, at, "skills")); to != "/opt/abgen/skills" {
+			t.Errorf("%s has no skills: %q", at, to)
+		}
+	}
 	for _, f := range tree(t, dir) {
 		if fi, _ := os.Lstat(filepath.Join(dir, f)); fi.Mode().IsRegular() && strings.Contains(read(t, dir, f), "SECRET") {
 			t.Errorf("%s holds a secret of the PC", f)
 		}
 	}
-	if !strings.Contains(read(t, dir, ".claude.json"), `"hasCompletedOnboarding":true`) {
-		t.Error("Claude will ask for its first settings")
+	for _, f := range []string{".claude.json", ".claude-deepseek/.claude.json"} {
+		if !strings.Contains(read(t, dir, f), `"hasCompletedOnboarding":true`) {
+			t.Errorf("Claude will ask for its first settings, without them in %s", f)
+		}
 	}
 	if s := read(t, dir, ".gitconfig"); !strings.Contains(s, "Ann") || !strings.Contains(s, "ann@example.com") {
 		t.Errorf("git: %s", s)
@@ -279,15 +344,17 @@ func TestBegin(t *testing.T) {
 		t.Errorf("first: %q", s)
 	}
 	read(t, dir, ".abgen/install")
-	var got struct {
-		HasCompletedOnboarding bool
-		Projects               map[string]map[string]bool
-	}
-	if err := json.Unmarshal([]byte(read(t, dir, ".claude.json")), &got); err != nil {
-		t.Fatal(err)
-	}
-	if !got.HasCompletedOnboarding || len(got.Projects) != 1 || !got.Projects[filepath.Join(b.Root, "zeta")]["hasTrustDialogAccepted"] {
-		t.Errorf(".claude.json: %+v", got)
+	for _, f := range []string{".claude.json", ".claude-deepseek/.claude.json"} {
+		var got struct {
+			HasCompletedOnboarding bool
+			Projects               map[string]map[string]bool
+		}
+		if err := json.Unmarshal([]byte(read(t, dir, f)), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.HasCompletedOnboarding || len(got.Projects) != 1 || !got.Projects[filepath.Join(b.Root, "zeta")]["hasTrustDialogAccepted"] {
+			t.Errorf("%s: %+v", f, got)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".claude/projects")); err == nil {
 		t.Error("the conversation of an older project goes on in this one")

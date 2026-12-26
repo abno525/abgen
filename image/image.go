@@ -9,7 +9,7 @@ import (
 	"io/fs"
 )
 
-//go:embed Containerfile documents fonts.conf hosts session tmux.conf
+//go:embed Containerfile documents fonts.conf gate hosts preview session tmux.conf
 var main embed.FS
 
 //go:embed deploy

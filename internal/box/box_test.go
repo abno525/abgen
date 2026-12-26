@@ -19,10 +19,10 @@ import (
 func TestArgs(t *testing.T) {
 	t.Parallel()
 	b := &Boxes{Root: "/home/ann/p", Data: "/home/ann/.local/share/abgen", Keys: "/home/ann/.config/abgen", Home: "/home/ann"}
-	got := b.runArgs("sums+", 7501, "eth0", false)
+	got := b.runArgs("sums+", 7501, 0, "eth0", false)
 	for _, want := range []string{
 		"--rm", "--init", "--userns=keep-id", "--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=2048", "--oom-score-adj=600",
-		"--no-hosts", "--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,--ipv4-only,--host-lo-to-ns-lo", "--publish=127.0.0.1:7501:7501",
+		"--no-hosts", "--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,--ipv4-only,--host-lo-to-ns-lo", "--publish=127.0.0.1:7501:7501", "--publish=127.0.0.1::17490",
 		"--name=abgen-sums.2b", "--security-opt=label=disable", "--label=abgen=sums+", "--label=abgen.port=7501", "--env=PORT=7501", "--workdir=/home/ann/p/sums+",
 	} {
 		if !slices.Contains(got, want) {
@@ -47,14 +47,20 @@ func TestArgs(t *testing.T) {
 	}
 	b.Catalog = "/home/ann/p/abgen/catalog"
 	const ro = "--volume=/home/ann/p/abgen/catalog:/home/ann/p/abgen/catalog:ro"
-	if got := b.runArgs("abgen", 1, "eth0", false); !slices.Contains(got, ro) {
+	if got := b.runArgs("abgen", 1, 0, "eth0", false); !slices.Contains(got, ro) {
 		t.Errorf("an agent in abgen itself could change every project's entry: %q", got)
 	}
-	if slices.Contains(b.runArgs("abgen2", 1, "eth0", false), ro) {
+	if slices.Contains(b.runArgs("abgen2", 1, 0, "eth0", false), ro) {
 		t.Error("another project sees the catalog")
 	}
-	if !slices.Contains(b.runArgs("a", 1, "eth0", true), "--memory=4g") {
+	if !slices.Contains(b.runArgs("a", 1, 0, "eth0", true), "--memory=4g") {
 		t.Error("no memory limit where there could be one")
+	}
+	got = b.runArgs("a", 1, 4321, "eth0", false)
+	for _, want := range []string{"--network=pasta:--map-guest-addr,none,--outbound-if4,eth0,-T,4321,--ipv4-only,--host-lo-to-ns-lo", "--label=abgen.mind=4321", "--env=HINDSIGHT_CONFIG=/home/ann/.hindsight/coding-agent.json"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s is missing in %q", want, got)
+		}
 	}
 }
 
@@ -146,10 +152,10 @@ func TestOpenRefuses(t *testing.T) {
 func TestNoKey(t *testing.T) {
 	t.Parallel()
 	b := pc(t)
-	_, err := b.Attach(context.Background(), "zeta", "omp")
+	_, err := b.Attach(context.Background(), "zeta", "deepseek")
 	var no NoKey
-	if !errors.As(err, &no) || no.Tab != "omp" || no.File != filepath.Join(b.Keys, "deepseek-key") {
-		t.Errorf("omp: %v", err)
+	if !errors.As(err, &no) || no.Tab != "deepseek" || no.File != filepath.Join(b.Keys, "deepseek-key") {
+		t.Errorf("DeepSeek: %v", err)
 	}
 	if _, err := b.Attach(context.Background(), "zeta", "claude"); err == nil || errors.As(err, &no) {
 		t.Errorf("Claude Code asks for its login itself: %v", err)

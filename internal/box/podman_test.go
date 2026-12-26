@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,7 +112,7 @@ func TestPodman(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if s.Port != port || s.Agent != "waiting" || !s.Up || ids(s.Tabs) != "claude:waiting omp shell" {
+	if s.Port != port || s.Agent != "waiting" || !s.Up || ids(s.Tabs) != "claude:waiting deepseek shell" {
 		t.Errorf("state: %+v", s)
 	}
 	home := filepath.Join(b.Data, "homes", name)
@@ -149,7 +150,7 @@ func TestPodman(t *testing.T) {
 	if err := b.Open(ctx, name, port); err != nil {
 		t.Error("open again:", err)
 	}
-	if s := ids(b.tabs(name)); s != "claude omp shell" {
+	if s := ids(b.tabs(name)); s != "claude deepseek shell" {
 		t.Errorf("still from before: %s", s)
 	}
 }
@@ -237,9 +238,9 @@ func TestPodmanTabs(t *testing.T) {
 	const name = "zz-tabs"
 	put(t, b.Home, map[string]string{"versions/2.0/claude": `#!/bin/bash
 me=talk-$(basename "$ABGEN_TAB"); echo "$*" >>"$ABGEN_TAB/args"; echo "$me" >"$ABGEN_TAB/talk"
-mkdir -p ~/.claude/projects/x; touch ~/.claude/projects/x/$me.jsonl; echo "${#CLAUDE_CODE_OAUTH_TOKEN}" >"$ABGEN_TAB/key"; sleep 0.2
+d=${CLAUDE_CONFIG_DIR:-~/.claude}/projects/x; mkdir -p $d; touch $d/$me.jsonl; echo "${#CLAUDE_CODE_OAUTH_TOKEN}" >"$ABGEN_TAB/key"; env >"$ABGEN_TAB/env"; sleep 0.2
 `})
-	put(t, b.Keys, map[string]string{"claude-token": "12345\n"})
+	put(t, b.Keys, map[string]string{"claude-token": "12345\n", "deepseek-key": "sk-6\n"})
 	put(t, b.Root, map[string]string{name + "/a": ""})
 	t.Cleanup(func() { b.Stop(ctx, name) })
 	if err := errors.Join(b.Begin(name, "THE IDEA"), b.Open(ctx, name, 7998)); err != nil {
@@ -268,7 +269,7 @@ mkdir -p ~/.claude/projects/x; touch ~/.claude/projects/x/$me.jsonl; echo "${#CL
 			t.Fatal(id, err)
 		}
 	}
-	for _, tab := range []string{"claude", "claude-2", "shell", "shell-2"} {
+	for _, tab := range []string{"claude", "claude-2", "deepseek", "shell", "shell-2"} {
 		if _, err := b.Attach(ctx, name, tab); err != nil {
 			t.Fatal(tab, err)
 		}
@@ -277,7 +278,18 @@ mkdir -p ~/.claude/projects/x; touch ~/.claude/projects/x/$me.jsonl; echo "${#CL
 	if !has("claude/args", "THE IDEA")() || has("claude-2/args", "THE IDEA")() || has("claude-2/args", "--continue")() {
 		t.Errorf("the idea is for the first one: %s", in("head -99 ~/.abgen/tabs/*/args"))
 	}
-	for _, tab := range []string{"claude", "claude-2"} {
+	// The one that works with DeepSeek has its key and nothing of the
+	// subscription, and the others have nothing of DeepSeek.
+	wait("DeepSeek starts", has("deepseek/env", "ABGEN_TAB"))
+	for _, want := range []string{"ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic\n", "ANTHROPIC_AUTH_TOKEN=sk-6\n", "ANTHROPIC_MODEL=deepseek-flash[1m]\n", "CLAUDE_CONFIG_DIR=" + b.Home + "/.claude-deepseek\n"} {
+		if !has("deepseek/env", want)() {
+			t.Errorf("DeepSeek starts without %s", want)
+		}
+	}
+	if has("deepseek/env", "OAUTH")() || has("claude/env", "ANTHROPIC")() || has("claude/env", "CLAUDE_CONFIG_DIR")() || has("deepseek/args", "THE IDEA")() {
+		t.Errorf("the two are mixed up: %s", in("head -99 ~/.abgen/tabs/*/env ~/.abgen/tabs/deepseek/args"))
+	}
+	for _, tab := range []string{"claude", "claude-2", "deepseek"} {
 		wait(tab+" ends", func() bool { return strings.Contains(in("tmux -L "+tab+" capture-pane -p -t x"), "Press Enter") })
 		in("tmux -L " + tab + " send-keys -t x Enter")
 		wait(tab+" goes on with its own conversation", has(tab+"/args", "--resume talk-"+tab+"\n"))
@@ -293,7 +305,7 @@ mkdir -p ~/.claude/projects/x; touch ~/.claude/projects/x/$me.jsonl; echo "${#CL
 		t.Errorf("after closing: %s", got)
 	}
 	in("tmux -L shell-2 send-keys -t x exit Enter; tmux -L shell send-keys -t x exit Enter")
-	wait("an added shell that ends closes its tab", func() bool { return ids(b.tabs(name)) == "claude:waiting omp shell" })
+	wait("an added shell that ends closes its tab", func() bool { return ids(b.tabs(name)) == "claude:waiting deepseek shell" })
 	if _, err := b.Attach(ctx, name, "shell"); err != nil {
 		t.Error("the first shell starts again:", err)
 	}
@@ -418,4 +430,119 @@ esac
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestPodmanWays: the only two ways between a container and the PC, besides the
+// preview. By the gate, the panel reaches every port inside. By the relay, the
+// container reaches its own memory.
+func TestPodmanWays(t *testing.T) {
+	if os.Getenv("ABGEN_PODMAN") == "" {
+		t.Skip("needs podman: set ABGEN_PODMAN=1")
+	}
+	ctx := context.Background()
+	b := pc(t)
+	const name = "zz-ways"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s %s %s", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+	}))
+	defer server.Close()
+	put(t, b.Home, map[string]string{
+		"versions/2.0/claude":                                       "#!/bin/sh\necho \"$*\" >$ABGEN_TAB/args; sleep 600\n",
+		".hindsight/coding-agents/dist/mcp-server.js":               "x",
+		".hindsight/coding-agents/dist/claude-sessionstart-hook.js": "console.log('started with ' + process.env.HINDSIGHT_CONFIG)",
+		".hindsight/coding-agent.json":                              `{"serverMode":"self-hosted","apiUrl":"` + server.URL + `","apiToken":"SECRET"}`,
+		".claude/settings.json":                                     `{"hooks":{"SessionStart":[{"hooks":[{"command":"node x/claude-sessionstart-hook.js"}]}]}}`,
+	})
+	put(t, b.Keys, map[string]string{"claude-token": "12345\n"})
+	put(t, b.Root, map[string]string{name + "/index.html": "the page"})
+	t.Cleanup(func() { b.Stop(ctx, name) })
+	if err := b.Open(ctx, name, 7997); err != nil {
+		t.Fatal(err)
+	}
+	in := func(script string) string {
+		out, err := exec.Command("podman", "exec", container(name), "bash", "-c", script).CombinedOutput()
+		if err != nil {
+			return "failed: " + string(out)
+		}
+		return string(out)
+	}
+	gate := func(b *Boxes) int {
+		all, err := b.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range all {
+			if s.Name == name {
+				return s.Gate
+			}
+		}
+		return 0
+	}
+
+	in("mkdir -p /tmp/a && echo other >/tmp/a/index.html && (python3 -m http.server --bind 127.0.0.1 --directory /tmp/a 3000 >/dev/null 2>&1 & python3 -m http.server --bind ::1 --directory /tmp/a 3001 >/dev/null 2>&1 &)")
+	for _, port := range []int{3000, 3001} {
+		var c net.Conn
+		var err error
+		for range 50 {
+			if c, err = Through(ctx, gate(b), port); err == nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatal(port, err)
+		}
+		fmt.Fprint(c, "GET / HTTP/1.0\r\n\r\n")
+		if got, _ := io.ReadAll(c); !strings.HasSuffix(string(got), "other\n") {
+			t.Errorf("port %d: %q", port, got)
+		}
+		c.Close()
+	}
+	if _, err := Through(ctx, gate(b), 3002); err != ErrNobody {
+		t.Errorf("nobody is there: %v", err)
+	}
+	in("pkill -f /usr/local/bin/gate")
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := Through(ctx, gate(b), 3000); err != nil {
+		t.Errorf("the gate doesn't come back: %v", err)
+	}
+
+	const ask = `curl -s -m 9 "$(jq -r .apiUrl $HINDSIGHT_CONFIG)/v1/default/banks/coding-agent::`
+	if got := in(ask + `zz-ways/config"`); got != "GET /v1/default/banks/coding-agent::zz-ways/config Bearer SECRET" {
+		t.Errorf("its memory: %q", got)
+	}
+	if got := in(ask + `other/config"`); !strings.Contains(got, "only to the project's own memory") {
+		t.Errorf("another project's memory: %q", got)
+	}
+	if got := in("curl -s -m 5 " + server.URL); !strings.HasPrefix(got, "failed") {
+		t.Errorf("the server itself: %q", got)
+	}
+	if got := in("grep -r SECRET ~ /opt/abgen /proc/[0-9]*/environ"); !strings.HasPrefix(got, "failed") {
+		t.Errorf("the key for it is inside: %s", got)
+	}
+	if got := in(`sh -c "$(jq -r '.hooks.SessionStart[1].hooks[0].command' /opt/abgen/claude.json)"`); got != "started with "+b.Home+"/.hindsight/coding-agent.json\n" {
+		t.Errorf("its hook: %q", got)
+	}
+	if _, err := b.Attach(ctx, name, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 50 && !strings.Contains(in("cat ~/.abgen/tabs/claude/args"), "--mcp-config /opt/abgen/mind.json"); i++ {
+		if time.Sleep(100 * time.Millisecond); i == 49 {
+			t.Errorf("Claude starts without its tools: %s", in("cat ~/.abgen/tabs/claude/args"))
+		}
+	}
+
+	// The panel is started again, and the container goes on.
+	b.memory().Close(filepath.Join(b.Root, name))
+	if got := in(ask + `zz-ways/config"`); !strings.HasPrefix(got, "failed") {
+		t.Errorf("without a panel: %q", got)
+	}
+	again := &Boxes{Root: b.Root, Data: b.Data, Keys: b.Keys, Home: b.Home}
+	if gate(again) == 0 {
+		t.Error("the gate is gone")
+	}
+	if got := in(ask + `zz-ways/config"`); !strings.HasPrefix(got, "GET ") {
+		t.Errorf("after a restart of the panel: %q", got)
+	}
+	again.Stop(ctx, name)
 }

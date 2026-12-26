@@ -25,6 +25,7 @@ import (
 
 	"github.com/abno525/abgen/image"
 	"github.com/abno525/abgen/internal/catalog"
+	"github.com/abno525/abgen/internal/hindsight"
 )
 
 // Boxes knows where things are on the PC.
@@ -39,16 +40,32 @@ type Boxes struct {
 	shared sync.Mutex // the image and the tools belong to all
 	making making
 	busy   atomic.Int32
+	know   sync.Once
+	mind   hindsight.Memory
 }
 
 // State is an open project.
 type State struct {
 	Name  string `json:"name"`
 	Port  int    `json:"port"`
+	URL   string `json:"url"`             // the preview, for a browser tab of its own
 	Agent string `json:"agent,omitempty"` // what Summary says about its tabs
 	Up    bool   `json:"up"`              // the preview answers
 	Tabs  []Tab  `json:"tabs"`
 	Old   bool   `json:"old,omitempty"` // opened before abgen's image changed
+	Gate  int    `json:"-"`             // the way to its other ports: see Through. An old one may have none.
+}
+
+var hostname = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// Address is where the owner can open a project's preview. Each has a host name of
+// its own, because cookies of 127.0.0.1 go to every port.
+func Address(name string, port int) string {
+	host := strings.ToLower(name)
+	if !hostname.MatchString(host) {
+		host = "preview"
+	}
+	return fmt.Sprintf("http://%s.localhost:%d/", host, port)
 }
 
 // container turns a project's name into one that podman takes. No two names
@@ -94,12 +111,19 @@ func outside(table string) (string, error) {
 	return best, nil
 }
 
-// runArgs are for the container of an open project.
-func (b *Boxes) runArgs(name string, port int, netif string, memory bool) []string {
+// runArgs are for the container of an open project. mind is the port of the relay
+// to its memory, or 0.
+func (b *Boxes) runArgs(name string, port, mind int, netif string, memory bool) []string {
 	p := strconv.Itoa(port)
+	if mind != 0 {
+		netif += ",-T," + strconv.Itoa(mind) // the only port of the PC that it reaches
+	}
 	args := append(b.args(name, netif, memory), "--detach", "--replace", "--name="+container(name), "--label=abgen="+name, "--label=abgen.port="+p,
-		"--publish=127.0.0.1:"+p+":"+p, "--env=PORT="+p)
-	return append(args, image.Main.Tag(), "sleep", "infinity")
+		"--publish=127.0.0.1:"+p+":"+p, "--publish=127.0.0.1::"+strconv.Itoa(gatePort), "--env=PORT="+p, "--env=ABGEN_URL="+Address(name, port))
+	if mind != 0 {
+		args = append(args, "--label=abgen.mind="+strconv.Itoa(mind), "--env=HINDSIGHT_CONFIG="+filepath.Join(b.Home, mindFile))
+	}
+	return append(append(args, image.Main.Tag()), keep...)
 }
 
 // args are for any container that a project's code runs in.
@@ -148,7 +172,9 @@ func (b *Boxes) Open(ctx context.Context, name string, port int) error {
 	if err != nil {
 		return err
 	}
-	_, err = podman(ctx, nil, b.runArgs(name, port, netif, memory)...)
+	if _, err = podman(ctx, nil, b.runArgs(name, port, b.remember(name), netif, memory)...); err != nil {
+		b.memory().Close(filepath.Join(b.Root, name))
+	}
 	return err
 }
 
@@ -297,10 +323,11 @@ func (b *Boxes) build(ctx context.Context, i image.Image) error {
 // Stop ends the project's container and all that runs in it. Its files stay.
 func (b *Boxes) Stop(ctx context.Context, name string) error {
 	defer b.lock(name)()
-	return stop(ctx, name)
+	return b.stop(ctx, name)
 }
 
-func stop(ctx context.Context, name string) error {
+func (b *Boxes) stop(ctx context.Context, name string) error {
+	b.memory().Close(filepath.Join(b.Root, name))
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, err := podman(ctx, nil, "stop", "--ignore", "--time=3", container(name))
@@ -330,7 +357,7 @@ func (b *Boxes) Remove(ctx context.Context, name string, away func(path string) 
 		return err
 	}
 	defer b.lock(name)()
-	if err := stop(ctx, name); err != nil {
+	if err := b.stop(ctx, name); err != nil {
 		return err
 	}
 	home := filepath.Join(b.Data, "homes", name)
@@ -344,7 +371,8 @@ func (b *Boxes) Remove(ctx context.Context, name string, away func(path string) 
 }
 
 // logout removes the login that Claude Code has in a project's home folder. In a
-// folder that nobody looks at any more, it would be good for a long time.
+// folder that nobody looks at any more, it would be good for a long time. The one
+// for DeepSeek has none, unless somebody logged in there all the same.
 func logout(home string) error {
 	root, err := os.OpenRoot(home) // an agent can put links there
 	if errors.Is(err, fs.ErrNotExist) {
@@ -353,13 +381,16 @@ func logout(home string) error {
 		return err
 	}
 	defer root.Close()
-	if err := root.Remove(".claude/.credentials.json"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("Claude's login can't be removed. Open the project and type /logout in its Claude tab first (%w)", err)
+	for _, dir := range []string{".claude", deepSeek} {
+		if err := root.Remove(dir + "/.credentials.json"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("Claude's login can't be removed. Open the project and type /logout in its Claude tab first (%w)", err)
+		}
 	}
 	return nil
 }
 
-// List returns the open projects.
+// List returns the open projects, and gives those a way to their memory that were
+// open before the panel was started.
 func (b *Boxes) List(ctx context.Context) ([]State, error) {
 	out, err := podman(ctx, nil, "ps", "--filter=label=abgen", "--format=json")
 	if errors.Is(err, exec.ErrNotFound) {
@@ -370,6 +401,10 @@ func (b *Boxes) List(ctx context.Context) ([]State, error) {
 	var found []struct {
 		Image  string
 		Labels map[string]string
+		Ports  []struct {
+			Host int `json:"host_port"`
+			In   int `json:"container_port"`
+		}
 	}
 	if err := json.Unmarshal([]byte(out), &found); err != nil {
 		return nil, err
@@ -378,7 +413,15 @@ func (b *Boxes) List(ctx context.Context) ([]State, error) {
 	var wg sync.WaitGroup
 	for i, f := range found {
 		port, _ := strconv.Atoi(f.Labels["abgen.port"])
-		all[i] = State{Name: f.Labels["abgen"], Port: port, Old: f.Image != image.Main.Tag()}
+		all[i] = State{Name: f.Labels["abgen"], Port: port, URL: Address(f.Labels["abgen"], port), Old: f.Image != image.Main.Tag()}
+		for _, p := range f.Ports {
+			if p.In == gatePort {
+				all[i].Gate = p.Host
+			}
+		}
+		if mind, _ := strconv.Atoi(f.Labels["abgen.mind"]); mind != 0 { // the panel may be new, and the container not
+			b.memory().Open(filepath.Join(b.Root, all[i].Name), mind)
+		}
 		wg.Go(func() {
 			all[i].Tabs, all[i].Up = b.tabs(all[i].Name), answers(ctx, port)
 			all[i].Agent = Summary(all[i].Tabs)

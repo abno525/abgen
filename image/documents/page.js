@@ -1,10 +1,12 @@
-// Shows one document, and asks every second whether it changed. The panel loads
-// this page again when Claude is done, so the place is kept for that.
+// Shows one document, and asks every second whether it changed. The address says
+// which one, so that each tab can show its own. The panel loads this page again
+// when Claude is done, so the place in a document is kept for that.
 "use strict";
 
 const $ = (s) => document.querySelector(s), at = (what, more) => `/.documents/${what}?${new URLSearchParams(more)}`;
 const GROUPS = { tex: "LaTeX", pdf: "PDFs", note: "Notes" };
-let pick = sessionStorage.getItem("doc") ?? ""; // "" is the one that changed last
+const chosen = () => new URLSearchParams(location.search).get("doc") ?? "";
+let pick = chosen(); // "" is the one that changed last
 let shown = { path: null, version: null }, menu = "", asked = 0, timer = 0;
 
 function text(sel, s) {
@@ -28,8 +30,13 @@ async function look() {
 }
 
 async function draw({ docs, doc }, nr) {
-  if (pick && doc?.path !== pick) pick = ""; // it's gone
+  if (pick && doc?.path !== pick) { // it's gone
+    pick = "";
+    history.replaceState(null, "", "/");
+  }
   drawMenu(docs, doc);
+  const title = doc ? doc.path.split("/").at(-1) : "Papers and notes";
+  if (document.title !== title) document.title = title;
   $("#none").hidden = !!doc;
   text("#say", doc?.busy ? "Typesetting…" : "");
   text("#error", doc?.error ?? "");
@@ -96,12 +103,16 @@ async function drawNote(doc) {
   $("article").replaceChildren(...page.body.childNodes);
 }
 
-function choose(path) {
-  pick = path;
-  sessionStorage.setItem("doc", pick);
+function turn() {
+  pick = chosen();
   menu = "";
   look();
 }
+function choose(path) {
+  history.pushState(null, "", path ? `/?${new URLSearchParams({ doc: path })}` : "/");
+  turn();
+}
+addEventListener("popstate", turn);
 
 function place() {
   if (place.for && place.for === shown.path) sessionStorage.setItem(`at ${shown.path}`, scrollY);
@@ -111,7 +122,7 @@ $("#docs").addEventListener("change", () => choose($("#docs").value));
 // A link to another document of the project shows that one.
 $("article").addEventListener("click", (ev) => {
   const to = ev.target.closest("a")?.dataset.doc;
-  if (!to || ![...$("#docs").querySelectorAll("optgroup option")].some((o) => o.value === to)) return;
+  if (!to || ev.ctrlKey || ev.metaKey || ev.shiftKey || ![...$("#docs").querySelectorAll("optgroup option")].some((o) => o.value === to)) return;
   ev.preventDefault();
   choose(to);
 });

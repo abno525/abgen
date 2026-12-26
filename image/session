@@ -12,7 +12,14 @@ if [ "$2" != run ]; then
   IFS= read -r key
   case $kind in
     claude) export DISABLE_AUTOUPDATER=1; [ -z "$key" ] || export CLAUDE_CODE_OAUTH_TOKEN="$key" ;;
-    omp) export DEEPSEEK_API_KEY="$key" ;;
+    deepseek) # as in https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code
+      flash='deepseek-flash[1m]' # with a window of a million tokens
+      export DISABLE_AUTOUPDATER=1 DISABLE_LOGIN_COMMAND=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CONFIG_DIR="$HOME/.claude-deepseek" \
+        ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_MODEL="$flash" \
+        ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET}_MODEL="$flash" ANTHROPIC_DEFAULT_HAIKU_MODEL="${flash%[*}" CLAUDE_CODE_SUBAGENT_MODEL="${flash%[*}" \
+        ANTHROPIC_DEFAULT_{FABLE,OPUS,SONNET,HAIKU}_MODEL_NAME="DeepSeek Flash" CLAUDE_CODE_AUTO_COMPACT_WINDOW=786432 \
+        ANTHROPIC_CUSTOM_MODEL_OPTION='deepseek-v4-pro[1m]' ANTHROPIC_CUSTOM_MODEL_OPTION_NAME="DeepSeek V4 Pro" \
+        ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION="Costs more, and can't see pictures" ;;
   esac
   unset key
   tmux -L "$tab" new-session -d -s x "$self" "$tab" run 2>/dev/null
@@ -34,7 +41,7 @@ tests() {
   date +' at %H:%M:%S'
 }
 
-about="You work in a container that holds only this project; nothing else of the PC is here, and there are no logins, so pushing and deploying happen outside. The person sees a preview of http://localhost:$PORT beside this conversation. It is started for them (the project's dev script, wrangler dev, a file server, a viewer that shows PDFs and Markdown notes and typesets LaTeX whenever a file changes, or, for a Go program without a page, the output of go vet and go test, run again whenever a file changes). If you start a server yourself, use port $PORT; the viewer gives it up with: pkill -x documents. latexmk, pandoc and pdftotext are here for documents."
+about="You work in a container that holds only this project; nothing else of the PC is here, and there are no logins, so pushing and deploying happen outside. Beside this conversation, the person sees what answers on port $PORT here. They can also open it at $ABGEN_URL, so give them that address. To show them one page or document, give its whole address, such as ${ABGEN_URL}notes/plan.md: a click opens it beside this conversation. What answers on port $PORT is started for them (the project's dev script, wrangler dev, a file server, a viewer that shows PDFs and Markdown notes and typesets LaTeX whenever a file changes, or, for a Go program without a page, the output of go vet and go test, run again whenever a file changes). To show them a server that isn't among these, such as a Go or Python program with a page, run: preview 'COMMAND'. It has to listen on \$PORT and accept every host name that ends in .localhost. The command then runs in place of the above, goes on without you, starts again whenever the project is opened, and you are told whether it answers. Run preview alone to start it again after a change, preview log to see what it says, and preview off to go back. If the project has more servers, on other ports, give the person their addresses as http://localhost:THEIR_PORT: a click opens each in a tab beside this conversation. Nothing else outside reaches those ports, not even a page in the person's browser, so a page that needs another server's data has to get it through its own. A server that you start in your own shell for them ends with you. latexmk, pandoc and pdftotext are here for documents."
 [ -e ~/.abgen/install ] && about+=" Right now the preview installs the project's packages. If you need them, wait until node_modules/.package-lock.json is there instead of running npm install too."
 first=$about
 
@@ -58,13 +65,14 @@ case $kind in
   shell)
     bash
     [ "$tab" = shell ] || rm -rf "$ABGEN_TAB" ;; # an added tab closes with its shell
-  claude)
-    plugins=()
-    for p in /opt/abgen/plugins/*/; do [ -d "$p" ] && plugins+=(--plugin-dir "$p"); done
-    start() { /opt/abgen/claude --settings /opt/abgen/claude.json "${plugins[@]}" --append-system-prompt "$about" "$@"; }
-    all="$HOME/.claude/projects/*"
+  claude | deepseek)
+    more=()
+    for p in /opt/abgen/plugins/*/; do [ -d "$p" ] && more+=(--plugin-dir "$p"); done
+    [ -z "$HINDSIGHT_CONFIG" ] || more+=(--mcp-config /opt/abgen/mind.json) # the project's memory
+    start() { /opt/abgen/claude --settings /opt/abgen/claude.json "${more[@]}" --append-system-prompt "$about" "$@"; }
+    all="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*"
     while :; do
-      login || { again "You aren't logged in." "the login again"; continue; }
+      [ $kind = deepseek ] || login || { again "You aren't logged in." "the login again"; continue; }
       talk=$(cat "$ABGEN_TAB/talk" 2>/dev/null) t=$SECONDS # a hook keeps it
       about=$first; with
       if [ -n "$talk" ] && some "$all/$talk.jsonl"; then
@@ -76,25 +84,16 @@ case $kind in
       else
         start
       fi
-      rm -f "$ABGEN_TAB/state"
+      rm -f "$ABGEN_TAB/state" "$ABGEN_TAB/state.was"
       again "Claude has ended."
-    done ;;
-  omp)
-    talks=~/.omp/agent/sessions go=()
-    if [ "$tab" != omp ]; then # its own folder of conversations, so that --continue finds the right one
-      [ -s "$ABGEN_TAB/talk" ] || cat /proc/sys/kernel/random/uuid >"$ABGEN_TAB/talk"
-      talks=~/.omp/agent/tabs/$(<"$ABGEN_TAB/talk") go=(--session-dir "$talks")
-    fi
-    while :; do
-      about=$first; with
-      { some "$talks/*.jsonl" || some "$talks/*/*.jsonl"; } && last=(--continue) || last=()
-      tell=(--extension /opt/abgen/omp.ts); [ -e "${tell[1]}" ] || tell=()
-      /opt/abgen/omp "${tell[@]}" --model deepseek/deepseek-flash:high --append-system-prompt "$about" "${go[@]}" "${last[@]}"
-      rm -f "$ABGEN_TAB/state"
-      again "omp has ended."
     done ;;
   preview)
     while :; do
+      if [ -s ~/.abgen/preview ]; then # the agent's own server: see the command "preview"
+        bash ~/.abgen/preview
+        again "The preview has ended."
+        continue
+      fi
       script=$(jq -r '.scripts // {} | if .dev then "dev" elif .start then "start" elif .serve then "serve" else empty end' package.json 2>/dev/null)
       worker=$(ls wrangler.jsonc wrangler.json wrangler.toml 2>/dev/null | head -1)
       page=$(ls public/index.html site/index.html dist/index.html index.html 2>/dev/null | head -1)
@@ -113,7 +112,7 @@ case $kind in
         sleep 2
         continue
       elif documents --any; then documents "$PORT"
-      else printf 'Nothing here starts by itself. A server that listens on port %s shows up in the preview:\nask Claude to start one.\n' "$PORT"
+      else printf 'Nothing here starts by itself. Ask Claude to show you the project here.\n'
       fi
       again "The preview isn't running."
     done ;;
