@@ -28,16 +28,16 @@ space, and a Claude subscription. abgen can install everything else on openSUSE,
 Fedora, Debian 13, Ubuntu 26.04, Arch and their relatives. Ubuntu 24.04 is too
 old.
 
-**1. Install abgen.** There is no download yet, so you make it yourself. For that
-you need Git and [Go 1.27](https://go.dev/dl/):
+**1. Install abgen.** Write this in a terminal:
 
 ```
-git clone https://github.com/abno525/abgen
-cd abgen
-go run ./cmd/abgen install
+curl -fLO https://github.com/abno525/abgen/releases/latest/download/abgen-linux-x86_64
+chmod +x abgen-linux-x86_64
+./abgen-linux-x86_64 install
 ```
 
-From now on, abgen starts when you log in.
+From now on, abgen starts when you log in. You can delete the file that you
+downloaded. To only try abgen out, leave out `install`: then it ends with Ctrl+C.
 
 **2. Open <http://abgen.localhost:7490/>.** The first page shows what is missing
 on your PC, with a button to get it. GitHub, Cloudflare and DeepSeek can wait until
@@ -112,18 +112,11 @@ need it: an agent could pass on what it reads.
 
 ### Update or remove abgen
 
-To update it, run this in abgen's folder. Open projects go on:
-
-```
-git pull
-go run ./cmd/abgen install
-```
+To update it, do the first step of "Get started" again. Open projects go on.
+[Releases](https://github.com/abno525/abgen/releases) says what is new.
 
 `~/.local/bin/abgen uninstall` removes abgen. Your projects and settings stay. To
 only end it for now, use `systemctl --user stop abgen`.
-
-If somebody gave you abgen as a file, make it executable with `chmod +x`. Start it
-without anything to try it out, and with `install` to install or update it.
 
 ### The preview
 
@@ -188,16 +181,17 @@ others when it starts:
 
 ## Work on abgen
 
-[docs/design.md](docs/design.md) says how it works, and why. One of the tests needs
-node.
+[docs/design.md](docs/design.md) says how it works, and why. You need Git and
+[Go 1.27](https://go.dev/dl/), and one of the tests needs node.
 
 ```
+go run ./cmd/abgen install                           # installs it as it is in this folder
 go test ./...                                        # a minute at most
 ABGEN_PODMAN=1 go test -run TestPodman ./internal/box  # with real containers
 python3 internal/web/blocks.py                       # makes the terminal's font for lines
 ```
 
-This makes the file to give to others, `bin/abgen-linux-x86_64`:
+This makes the file that people download, `bin/abgen-linux-x86_64`:
 
 ```
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags='-s -w' -o bin/abgen-linux-x86_64 ./cmd/abgen
